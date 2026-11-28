@@ -25,6 +25,15 @@ const MOTIVOS = [
   ['sin_gps', 'sin GPS'],
 ]
 
+/**
+ * El conteo de un motivo en la fila de un técnico.
+ *
+ * `v_cierres_tecnico` llama `rapidos` a la cuenta de `rapido` (los demás se
+ * llaman igual que en el ticket). Leído como `f.rapido`, la columna "< 10 min"
+ * salía vacía.
+ */
+const porTecnico = (f, k) => (k === 'rapido' ? f.rapidos : f[k])
+
 export default function CalidadCierres({ mes }) {
   const [filas, setFilas] = useState([])
   const [tickets, setTickets] = useState([])
@@ -116,8 +125,8 @@ export default function CalidadCierres({ mes }) {
                       <span className="ml-1 text-[11px] text-slate-500">{f.pct_observados}%</span>
                     </td>
                     {MOTIVOS.map(([k]) => (
-                      <td key={k} className={`py-3 pr-4 tabular-nums ${f[k] ? 'text-slate-200' : 'text-slate-600'}`}>
-                        {f[k]}
+                      <td key={k} className={`py-3 pr-4 tabular-nums ${porTecnico(f, k) ? 'text-slate-200' : 'text-slate-600'}`}>
+                        {porTecnico(f, k)}
                       </td>
                     ))}
                     <td className="py-3 pr-4 tabular-nums text-slate-200">
