@@ -6224,3 +6224,17 @@ test('cerrar un ticket: solución, foto del lugar y firma; lo raro pide justific
   await sesion(db, null)
   await db.query(`UPDATE tickets SET estado = 'resuelto' WHERE id = '${T}'`)
 })
+
+test('la calidad de los cierres: por quién cerró, con lo observado de cada ticket', async () => {
+  const ADMIN = 'a2410000-0000-0000-0000-000000000001'
+  const T = 'e2410000-0000-0000-0000-000000000001'
+  await sesion(db, null)
+  // El de la prueba anterior: cerrado a los 2 min, sin solución nueva, por el SQL Editor.
+  await db.query(`UPDATE tickets SET cerrado_por = '${ADMIN}', cerrado_at = llegada_at + INTERVAL '2 minutes' WHERE id = '${T}'`)
+  await sesion(db, ADMIN)
+  const t = await fila(db, `SELECT rapido, lejos, sin_foto, otro_dia, observado, tecnico FROM v_cierres_ticket WHERE id = '${T}'`)
+  assert.deepEqual({ ...t }, { rapido: true, lejos: false, sin_foto: false, otro_dia: false, observado: true, tecnico: 'O P' })
+  const f = await fila(db, `SELECT cerrados, observados, rapidos, pct_observados FROM v_cierres_tecnico WHERE cerrado_por = '${ADMIN}'`)
+  assert.deepEqual([Number(f.cerrados), Number(f.observados), Number(f.rapidos), Number(f.pct_observados)], [1, 1, 1, 100])
+  await sesion(db, null)
+})

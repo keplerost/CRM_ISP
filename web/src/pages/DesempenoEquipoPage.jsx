@@ -3,6 +3,7 @@ import { Info, Truck, TriangleAlert } from 'lucide-react'
 import { supabase } from '../lib/supabaseClient'
 import { Card, ErrorBanner, Select, SkeletonTabla } from '../components/ui'
 import { PendientesConPlazo, PlazosPorTipo } from '../components/soporte/PlazosAtencion'
+import CalidadCierres from '../components/soporte/CalidadCierres'
 import { duracion } from '../lib/alertas'
 import { desgloseFuera } from '../lib/plazos'
 
@@ -283,6 +284,7 @@ export default function DesempenoEquipoPage() {
         </div>
       </Card>
 
+      <CalidadCierres mes={activo} />
       <PendientesConPlazo />
       <PlazosPorTipo />
     </div>
