@@ -572,12 +572,20 @@ export const objetivoDeCola = (ip, ipv6) =>
  */
 const esNombreRepetido = (err) => /already|such name|duplicate/i.test(err?.message ?? '')
 
+/*
+ * `existentes` (opcional): la lista que el que llama ya leyó del router. La usa
+ * "Reparar el router" para no volver a pedir TODAS las colas, leases o secrets
+ * por cada abonado que corrige. Sin ella se lee como siempre.
+ */
 export const asegurarSimpleQueue = (
   router,
-  { nombre, nombreAlterno, ip, ipv6, comentario, campos: cola = {} },
+  { nombre, nombreAlterno, ip, ipv6, comentario, campos: cola = {}, existentes },
 ) =>
   conConexion(router, async (conn) => {
-    const previas = buscarColaPorIp(await conn.write('/queue/simple/print'), ip)
+    const previas = buscarColaPorIp(
+      Array.isArray(existentes) ? existentes : await conn.write('/queue/simple/print'),
+      ip,
+    )
 
     // Los campos de velocidad llegan ya traducidos (`camposDeCola`): el driver
     // no decide qué se aplica, solo lo escribe.
@@ -789,9 +797,12 @@ export const buscarPorNombre = (filas, nombre) =>
  * —el técnico perdió señal y volvió a apretar— un `add` daría "already have
  * such name" y dejaría el trabajo trabado con el equipo ya instalado.
  */
-export const asegurarPppSecret = (router, { usuario, clave, perfil, ip, comentario }) =>
+export const asegurarPppSecret = (router, { usuario, clave, perfil, ip, comentario, existentes }) =>
   conConexion(router, async (conn) => {
-    const previos = buscarPorNombre(await conn.write('/ppp/secret/print'), usuario)
+    const previos = buscarPorNombre(
+      Array.isArray(existentes) ? existentes : await conn.write('/ppp/secret/print'),
+      usuario,
+    )
     const campos = params({
       name: usuario,
       password: clave,
@@ -842,11 +853,14 @@ export const buscarPorMac = (filas, mac) =>
  * el equipo del cliente — que es justo lo que no se puede hacer cuando el
  * router lo pone el abonado.
  */
-export const asegurarLeaseFija = (router, { ip, mac, servidor, comentario }) =>
+export const asegurarLeaseFija = (router, { ip, mac, servidor, comentario, existentes }) =>
   conConexion(router, async (conn) => {
     const direccionMac = String(mac).toUpperCase()
     // Se filtra acá y no con `?mac-address=…`: ver `buscarPorNombre`.
-    const previas = buscarPorMac(await conn.write('/ip/dhcp-server/lease/print'), direccionMac)
+    const previas = buscarPorMac(
+      Array.isArray(existentes) ? existentes : await conn.write('/ip/dhcp-server/lease/print'),
+      direccionMac,
+    )
     const campos = params({
       address: ip,
       'mac-address': direccionMac,

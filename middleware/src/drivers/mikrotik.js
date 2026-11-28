@@ -360,11 +360,16 @@ export const objetivoDeCola = (ip, ipv6) =>
 /** Ver el driver binario: el nombre de una Simple Queue es único en RouterOS. */
 const esNombreRepetido = (err) => /already|such name|duplicate/i.test(err?.message ?? '')
 
+/*
+ * `existentes` (opcional): la lista que el que llama ya leyó del router. La usa
+ * "Reparar el router" para no volver a pedir TODAS las colas, leases o secrets
+ * por cada abonado que corrige. Sin ella se lee como siempre.
+ */
 export async function asegurarSimpleQueue(
   router,
-  { nombre, nombreAlterno, ip, ipv6, comentario, campos = {} },
+  { nombre, nombreAlterno, ip, ipv6, comentario, campos = {}, existentes },
 ) {
-  const colas = await listarSimpleQueues(router)
+  const colas = Array.isArray(existentes) ? existentes : await listarSimpleQueues(router)
   const previas = (Array.isArray(colas) ? colas : []).filter((q) =>
     String(q.target ?? '')
       .split(',')
@@ -491,8 +496,8 @@ export async function listarRegistroWireless(router) {
 }
 
 /** El secret PPPoE de un usuario, o null si todavía no existe. */
-export async function buscarPppSecret(router, usuario) {
-  const secrets = await listarPppSecrets(router)
+export async function buscarPppSecret(router, usuario, existentes) {
+  const secrets = Array.isArray(existentes) ? existentes : await listarPppSecrets(router)
   return (Array.isArray(secrets) ? secrets : []).find((s) => s.name === usuario) ?? null
 }
 
@@ -503,7 +508,7 @@ export async function buscarPppSecret(router, usuario) {
  * —el técnico perdió señal y volvió a apretar— un PUT daría "already have such
  * name" y dejaría el trabajo trabado con el equipo ya instalado.
  */
-export async function asegurarPppSecret(router, { usuario, clave, perfil, ip, comentario }) {
+export async function asegurarPppSecret(router, { usuario, clave, perfil, ip, comentario, existentes }) {
   const cuerpo = {
     name: usuario,
     password: clave,
@@ -513,7 +518,7 @@ export async function asegurarPppSecret(router, { usuario, clave, perfil, ip, co
     ...(comentario ? { comment: comentario } : {}),
   }
 
-  const previo = await buscarPppSecret(router, usuario)
+  const previo = await buscarPppSecret(router, usuario, existentes)
   if (previo) {
     await request(router, 'PATCH', `/ppp/secret/${encodeURIComponent(previo['.id'])}`, cuerpo)
     return { creado: false, actualizado: true, usuario }
@@ -555,8 +560,8 @@ export async function borrarPppSecret(router, usuario) {
  * configurar nada en el equipo del cliente, que es justamente lo que no se
  * puede hacer cuando el router lo pone el abonado.
  */
-export async function asegurarLeaseFija(router, { ip, mac, servidor, comentario }) {
-  const leases = await listarDhcpLeases(router)
+export async function asegurarLeaseFija(router, { ip, mac, servidor, comentario, existentes }) {
+  const leases = Array.isArray(existentes) ? existentes : await listarDhcpLeases(router)
   const previo = (Array.isArray(leases) ? leases : []).find(
     (l) => String(l['mac-address']).toUpperCase() === String(mac).toUpperCase(),
   )

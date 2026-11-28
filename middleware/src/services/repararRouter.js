@@ -52,21 +52,31 @@ export function usaPppoe(cliente) {
 export async function revisar(routerId) {
   const equipo = await cargarRouter(routerId)
 
+  // Qué listas se pudieron leer de verdad. Una que falló se toma como vacía
+  // para el informe, pero NO puede servir para reparar: con una lista vacía
+  // todo parece faltar y se crearían duplicados.
+  const leido = {}
+  const leer = (clave, p) =>
+    p.then(
+      (v) => ((leido[clave] = Array.isArray(v) ? v : []), leido[clave]),
+      () => [],
+    )
+
   const [{ data: clientes }, secrets, lista, perfiles, colas, leases, { data: planes }] =
     await Promise.all([
     db()
       .from('clientes')
       .select('id, nombre, estado, ip, mac_address, tipo_conexion, usuario_ppp, clave_ppp, plan_id, referencia_servicio, planes_velocidad(nombre, perfil_ppp)')
       .eq('router_id', routerId),
-    mk.listarPppSecrets(equipo).catch(() => []),
+    leer('secrets', mk.listarPppSecrets(equipo)),
     mk.listarBloqueos(equipo, LISTA_MOROSOS).catch(() => []),
     mk.listarPppProfiles(equipo).catch(() => []),
     // Las colas y las leases son la otra mitad del abonado de IP fija: la cola
     // lo limita y la lease le entrega su dirección. Si alguna de las dos quedó
     // con la IP vieja, el corte apunta a una dirección que en el router no es
     // de nadie.
-    mk.listarSimpleQueues(equipo).catch(() => []),
-    mk.listarDhcpLeases(equipo).catch(() => []),
+    leer('colas', mk.listarSimpleQueues(equipo)),
+    leer('leases', mk.listarDhcpLeases(equipo)),
     db().from('planes_velocidad').select('*'),
   ])
 
@@ -221,7 +231,7 @@ export async function revisar(routerId) {
       .map(([ip, e]) => ({ ip, comentario: e.comment ?? null, id: e['.id'] ?? e.id ?? null })),
   }
 
-  return {
+  const plan = {
     router: { id: equipo.id, nombre: equipo.nombre },
     secrets: secrets2,
     colas: diffColas,
@@ -252,6 +262,30 @@ export async function revisar(routerId) {
         diffLeases.corregir.length === 0,
     },
   }
+
+  // Las listas leídas, para que `reparar` no las vuelva a pedir por cada
+  // abonado. No enumerable: no viaja en el JSON de la pantalla.
+  Object.defineProperty(plan, 'leido', { value: leido, enumerable: false })
+  return plan
+}
+
+/**
+ * Lo que ya se sabe que hay en el router, para no volver a leerlo entero por
+ * cada abonado (con 200 colas a corregir eran 200 lecturas de todas las colas).
+ *
+ * Devuelve la lista para pasarle al driver, o `undefined` para que lea como
+ * siempre. Lee de nuevo en dos casos:
+ *   - la lista no se pudo leer al revisar;
+ *   - en esta misma reparación ya se CREÓ algo con esa clave (IP, MAC o
+ *     usuario): lo nuevo no está en la lista, y sin releer se crearía otro
+ *     igual en vez de corregir el que se acaba de hacer.
+ */
+export function memoria(lista) {
+  const creados = new Set()
+  return {
+    para: (clave) => (lista && !creados.has(String(clave).toUpperCase()) ? lista : undefined),
+    creado: (clave) => creados.add(String(clave).toUpperCase()),
+  }
 }
 
 /**
@@ -266,6 +300,9 @@ export async function reparar(routerId, { borrarDesconocidos = false, alAvanzar 
   const plan = await revisar(routerId)
   const equipo = await cargarRouter(routerId)
   const hecho = { secrets: 0, colas: 0, leases: 0, bloqueos: 0, borrados: 0, fallos: [] }
+  const enSecrets = memoria(plan.leido?.secrets)
+  const enColas = memoria(plan.leido?.colas)
+  const enLeases = memoria(plan.leido?.leases)
 
   // Para que la pantalla muestre cuánto falta: es lo que tarda, uno por uno.
   const total =
@@ -287,7 +324,8 @@ export async function reparar(routerId, { borrarDesconocidos = false, alAvanzar 
         .eq('id', s.id)
         .maybeSingle()
 
-      await mk.asegurarPppSecret(equipo, {
+      const r = await mk.asegurarPppSecret(equipo, {
+        existentes: enSecrets.para(s.usuario),
         usuario: s.usuario,
         // Sin clave guardada se repite el usuario, que es lo que ya hacía la
         // exportación. Es preferible a dejar el secret sin crear: el abonado
@@ -297,6 +335,7 @@ export async function reparar(routerId, { borrarDesconocidos = false, alAvanzar 
         ip: s.ip ?? null,
         comentario: s.cliente,
       })
+      if (r?.creado) enSecrets.creado(s.usuario)
       hecho.secrets++
     } catch (e) {
       hecho.fallos.push(`secret ${s.usuario}: ${e.message}`)
@@ -329,7 +368,9 @@ export async function reparar(routerId, { borrarDesconocidos = false, alAvanzar 
       }
 
       const { campos } = camposDeCola(ficha.planes_velocidad)
-      await mk.asegurarSimpleQueue(equipo, {
+      const ipCola = String(ficha.ip).split('/')[0].trim()
+      const r = await mk.asegurarSimpleQueue(equipo, {
+        existentes: enColas.para(ipCola),
         nombre: nombreDeCola(ficha),
         nombreAlterno: nombreDeColaAlterno(ficha, ficha.ip),
         ip: ficha.ip,
@@ -337,6 +378,7 @@ export async function reparar(routerId, { borrarDesconocidos = false, alAvanzar 
         comentario: ficha.planes_velocidad.nombre,
         campos,
       })
+      if (r?.creada) enColas.creado(ipCola)
       hecho.colas++
     } catch (e) {
       hecho.fallos.push(`cola de ${c.cliente}: ${e.message}`)
@@ -353,7 +395,13 @@ export async function reparar(routerId, { borrarDesconocidos = false, alAvanzar 
    */
   for (const l of plan.leases.corregir) {
     try {
-      await mk.asegurarLeaseFija(equipo, { ip: l.ip, mac: l.mac, comentario: l.cliente })
+      const r = await mk.asegurarLeaseFija(equipo, {
+        ip: l.ip,
+        mac: l.mac,
+        comentario: l.cliente,
+        existentes: enLeases.para(l.mac),
+      })
+      if (r?.creada) enLeases.creado(l.mac)
       hecho.leases++
     } catch (e) {
       hecho.fallos.push(`lease de ${l.cliente}: ${e.message}`)
