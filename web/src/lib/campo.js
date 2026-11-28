@@ -273,6 +273,7 @@ async function leerTablero(perfil) {
     jornada: jornadaDe(delDia, atrasadas, ticketsAbiertos),
     resumen: resumenDelDia(delDia, tickets ?? []),
     recientes: recientesDe(ordenes ?? [], tickets ?? []),
+    manana: proximoDia(ordenes ?? [], ticketsAbiertos, hoy),
     retiros: retiros ?? [],
     material: material ?? [],
     materialAgotado: (material ?? []).filter((m) => m.agotado).length,
@@ -355,6 +356,60 @@ function resumenDelDia(delDia, tickets) {
  * separarlos en dos listas obliga a mirar dos lugares para responder "¿qué hice
  * hoy?".
  */
+/**
+ * El próximo día con trabajo, para saber hoy qué toca mañana.
+ *
+ * Es "el próximo día que tenga algo", no estrictamente mañana: un viernes, lo
+ * que importa es el lunes, y un bloque "Mañana: nada" el viernes no le sirve a
+ * nadie. Solo tickets asignados con fecha y órdenes agendadas: lo que todavía
+ * espera fecha no es de ningún día.
+ */
+export function proximoDia(ordenes, tickets, hoy = hoyISO()) {
+  const items = [
+    ...ordenes
+      .filter((o) => o.fecha && o.fecha > hoy && ['agendada', 'reprogramada'].includes(o.estado))
+      .map((o) => ({
+        id: o.id,
+        numero: o.numero,
+        tipo: o.tipo === 'nueva' ? 'Instalación' : 'Visita',
+        cliente: o.cliente ?? o.nombre,
+        direccion: o.direccion ?? null,
+        fecha: o.fecha,
+        hora: o.hora ?? null,
+        franja: o.franja ?? null,
+        a: `/instalaciones/${o.id}/alta`,
+      })),
+    ...tickets
+      .filter((t) => t.estado === 'asignado' && t.fecha_visita && String(t.fecha_visita).slice(0, 10) > hoy)
+      .map((t) => ({
+        id: t.id,
+        numero: t.numero,
+        tipo: 'Soporte',
+        cliente: t.nombre,
+        direccion: t.direccion ?? null,
+        fecha: String(t.fecha_visita).slice(0, 10),
+        hora: null,
+        franja: t.franja ?? null,
+        incidencia: t.tipo_incidencia,
+        a: `/campo/soporte/${t.id}`,
+      })),
+  ]
+  if (!items.length) return null
+  const fecha = items.map((i) => i.fecha).sort()[0]
+  // Con hora, la franja sale de la hora: una instalación a las 9:00 va antes
+  // que un ticket "de tarde" aunque no tenga franja cargada.
+  const FRANJA = { manana: 0, exacta: 1, tarde: 2 }
+  const rango = (i) => (i.hora ? (String(i.hora) < '13' ? 0 : 2) : (FRANJA[i.franja] ?? 3))
+  const delDia = items
+    .filter((i) => i.fecha === fecha)
+    .sort(
+      (a, b) =>
+        rango(a) - rango(b) || String(a.hora ?? '99').localeCompare(String(b.hora ?? '99')),
+    )
+  const despues = items.filter((i) => i.fecha > fecha).length
+  return { fecha, items: delDia, despues }
+}
+
 function recientesDe(ordenes, tickets) {
   const deInstalacion = ordenes.map((o) => ({
     id: o.id,

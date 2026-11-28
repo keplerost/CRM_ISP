@@ -253,6 +253,8 @@ export default function InicioPage() {
         {!ruta && <Proxima o={d?.proxima} cargando={cargando} />}
       </section>
 
+      <Manana d={d?.manana} hoy={hoyISO()} />
+
       {/* ── Fila 3 · Ruta y trabajos recientes ── */}
       <section className="grid gap-3 lg:grid-cols-2">
         <Ruta
@@ -808,6 +810,72 @@ function Ruta({ ruta, atrasadas, rutaDia, cargando }) {
 }
 
 /* ── Trabajos recientes ───────────────────────────────────────────────────── */
+
+/**
+ * Lo que toca el próximo día con trabajo.
+ *
+ * Para que el técnico sepa hoy qué le espera —qué material cargar, a qué zona
+ * va— sin entrar a Soporte a buscarlo. Solo se ve: no se puede empezar hasta
+ * que sea su día y termine lo de hoy (la ruta lo exige).
+ */
+function Manana({ d, hoy }) {
+  if (!d?.items?.length) return null
+
+  const fecha = new Date(`${d.fecha}T12:00:00`)
+  const unDia = new Date(`${hoy}T12:00:00`)
+  unDia.setDate(unDia.getDate() + 1)
+  const esManana = d.fecha === hoyISODe(unDia)
+  const titulo = esManana
+    ? 'Mañana'
+    : fecha.toLocaleDateString('es-EC', { weekday: 'long', day: 'numeric', month: 'short' })
+  const FRANJA = { manana: 'mañana', tarde: 'tarde', exacta: 'hora exacta' }
+
+  return (
+    <Panel>
+      <div className="mb-2 flex items-baseline justify-between">
+        <Titulo>
+          <span className="capitalize">{titulo}</span> · {d.items.length}{' '}
+          {d.items.length === 1 ? 'trabajo' : 'trabajos'}
+        </Titulo>
+        <Link to="/campo/soporte" className="text-[12px] text-sky-500">
+          Ver próximos
+        </Link>
+      </div>
+      <ul className="campo-borde divide-y">
+        {d.items.map((i) => (
+          <li key={`${i.tipo}-${i.id}`} className="campo-borde flex items-center gap-3 py-2">
+            <span className="campo-tenue w-12 shrink-0 font-mono text-[11px]">
+              {i.numero ? `#${i.numero}` : '—'}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="campo-txt block truncate text-[13px] font-medium">{i.cliente ?? '—'}</span>
+              <span className="campo-tenue block truncate text-[11px]">
+                {[
+                  i.tipo === 'Soporte' ? etiquetaIncidencia(i.incidencia) : i.tipo,
+                  HORA(i.hora) ?? FRANJA[i.franja],
+                  i.direccion,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </span>
+            </span>
+            <Link to={i.a} className="shrink-0 text-[12px] text-sky-500">
+              Ver
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {d.despues > 0 && (
+        <p className="campo-tenue mt-2 text-[11px]">
+          Y {d.despues} más para los días siguientes, en Soporte → Próximos días.
+        </p>
+      )}
+    </Panel>
+  )
+}
+
+const hoyISODe = (d) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 
 function Recientes({ filas, cargando }) {
   if (cargando && !filas.length) return <Hueco alto="h-48" />
