@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import * as reparar from '../services/repararRouter.js'
+import * as reparaciones from '../services/reparacionesEnCurso.js'
 import { moraDelRouter } from '../services/corteMora.js'
 import { config } from '../config.js'
 import * as configurar from '../services/configurarRouter.js'
@@ -616,24 +617,43 @@ router.get(
   }),
 )
 
+/**
+ * Reparar corre en segundo plano: en un router con muchos abonados pasaba de
+ * los 100 s de Cloudflare y la pantalla mostraba un 524 con el trabajo a medias.
+ * El POST lo arranca (202) y la pantalla consulta `/reparar/estado`.
+ */
 router.post(
   '/:id/reparar',
   asyncHandler(async (req, res) => {
-    const hecho = await reparar.reparar(req.params.id, {
-      borrarDesconocidos: req.body?.borrarDesconocidos === true,
-    })
+    const id = req.params.id
+    // Que el router exista antes de aceptar el trabajo: el error va en el acto.
+    await cargarRouter(id)
+    const borrarDesconocidos = req.body?.borrarDesconocidos === true
 
-    // Después de sincronizar, los cortes y reconexiones pendientes de este
-    // router. Si el router sigue sin responder, quedan en `fallos`.
-    const mora = await moraDelRouter(req.params.id, { aplicar: true })
-    res.json({
-      ...hecho,
-      mora: { cortados: mora.cortados.length, reconectados: mora.reconectados.length },
-      fallos: [
-        ...(hecho.fallos ?? []),
-        ...mora.fallidos.map((f) => `${f.cliente ?? '—'}: ${f.error ?? f.motivo ?? 'no se pudo aplicar'}`),
-      ],
+    const estado = reparaciones.iniciar(id, async (alAvanzar) => {
+      const hecho = await reparar.reparar(id, { borrarDesconocidos, alAvanzar })
+
+      // Después de sincronizar, los cortes y reconexiones pendientes de este
+      // router. Si el router sigue sin responder, quedan en `fallos`.
+      alAvanzar({ paso: 'corte por mora' })
+      const mora = await moraDelRouter(id, { aplicar: true })
+      return {
+        ...hecho,
+        mora: { cortados: mora.cortados.length, reconectados: mora.reconectados.length },
+        fallos: [
+          ...(hecho.fallos ?? []),
+          ...mora.fallidos.map((f) => `${f.cliente ?? '—'}: ${f.error ?? f.motivo ?? 'no se pudo aplicar'}`),
+        ],
+      }
     })
+    res.status(202).json(estado)
+  }),
+)
+
+router.get(
+  '/:id/reparar/estado',
+  asyncHandler(async (req, res) => {
+    res.json(reparaciones.estado(req.params.id))
   }),
 )
 

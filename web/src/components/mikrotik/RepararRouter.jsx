@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Trash2, Wrench } from 'lucide-react'
 import { api } from '../../lib/apiNetwork'
 import { Aviso, Badge, Button, Card, ErrorBanner } from '../ui'
@@ -26,15 +26,63 @@ export default function RepararRouter({ router }) {
   const [trabajando, setTrabajando] = useState(false)
   const [borrarDesconocidos, setBorrarDesconocidos] = useState(false)
 
+  const [avance, setAvance] = useState(null)
+  const vivo = useRef(true)
+  useEffect(() => {
+    vivo.current = true
+    return () => {
+      vivo.current = false
+    }
+  }, [])
+
+  /**
+   * La reparación corre en el middleware en segundo plano: hecha en un solo
+   * pedido pasaba de los 100 s de Cloudflare y aparecía un 524. Acá se pregunta
+   * cómo va hasta que termina.
+   */
+  const seguir = async (estado) => {
+    let e = estado
+    while (e?.en_curso) {
+      if (!vivo.current) return
+      setAvance(e.avance)
+      await new Promise((r) => setTimeout(r, 2000))
+      e = await api.mikrotik.estadoReparacion(router.id)
+    }
+    if (!vivo.current) return
+    setAvance(null)
+    if (e?.error) throw Object.assign(new Error(e.error.message), e.error)
+    if (e?.resultado) setHecho(e.resultado)
+  }
+
+  // Si se recargó la página con una reparación corriendo, retomarla.
+  useEffect(() => {
+    let cancelado = false
+    api.mikrotik
+      .estadoReparacion(router.id)
+      .then(async (e) => {
+        if (cancelado || !e?.en_curso) return
+        setTrabajando(true)
+        try {
+          await seguir(e)
+        } catch (err) {
+          setError(err)
+        } finally {
+          setTrabajando(false)
+        }
+      })
+      .catch(() => {})
+    return () => {
+      cancelado = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [router.id])
+
   const correr = async (aplicar) => {
     setTrabajando(true)
     setError(null)
     try {
-      const r = aplicar
-        ? await api.mikrotik.reparar(router.id, { borrarDesconocidos })
-        : await api.mikrotik.revisarReparacion(router.id)
-      if (aplicar) setHecho(r)
-      else setPlan(r)
+      if (aplicar) await seguir(await api.mikrotik.reparar(router.id, { borrarDesconocidos }))
+      else setPlan(await api.mikrotik.revisarReparacion(router.id))
     } catch (err) {
       setError(err)
     } finally {
@@ -93,6 +141,14 @@ export default function RepararRouter({ router }) {
         </div>
 
         <ErrorBanner error={error} onCerrar={() => setError(null)} />
+
+        {avance && (
+          <Aviso>
+            Reparando{avance.paso ? ` (${avance.paso})` : ''}
+            {avance.total ? `: ${avance.hechos} de ${avance.total}` : '…'}. Podés dejar esta
+            pantalla: sigue en el servidor.
+          </Aviso>
+        )}
 
         {!plan ? (
           <Button variante="primario" icon={Wrench} cargando={trabajando} onClick={() => correr(false)}>

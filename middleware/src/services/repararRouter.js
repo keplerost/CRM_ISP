@@ -262,10 +262,22 @@ export async function revisar(routerId) {
  * automáticamente sería peor — dejaría a medias un router que ya estaba a
  * medias.
  */
-export async function reparar(routerId, { borrarDesconocidos = false } = {}) {
+export async function reparar(routerId, { borrarDesconocidos = false, alAvanzar = () => {} } = {}) {
   const plan = await revisar(routerId)
   const equipo = await cargarRouter(routerId)
   const hecho = { secrets: 0, colas: 0, leases: 0, bloqueos: 0, borrados: 0, fallos: [] }
+
+  // Para que la pantalla muestre cuánto falta: es lo que tarda, uno por uno.
+  const total =
+    plan.secrets.length +
+    plan.colas.faltan.length +
+    plan.colas.corregir.length +
+    plan.leases.corregir.length +
+    plan.morosos.length +
+    (borrarDesconocidos ? plan.desconocidos.secrets.length + plan.desconocidos.bloqueos.length : 0)
+  let hechos = 0
+  const avanzar = (paso) => alAvanzar({ hechos: ++hechos, total, paso })
+  alAvanzar({ hechos: 0, total, paso: 'corrigiendo' })
 
   for (const s of plan.secrets) {
     try {
@@ -289,6 +301,7 @@ export async function reparar(routerId, { borrarDesconocidos = false } = {}) {
     } catch (e) {
       hecho.fallos.push(`secret ${s.usuario}: ${e.message}`)
     }
+    avanzar('secrets')
   }
 
   /**
@@ -311,6 +324,7 @@ export async function reparar(routerId, { borrarDesconocidos = false } = {}) {
 
       if (!ficha?.ip || !ficha.planes_velocidad) {
         hecho.fallos.push(`cola de ${c.cliente}: le falta IP o plan`)
+        avanzar('colas')
         continue
       }
 
@@ -327,6 +341,7 @@ export async function reparar(routerId, { borrarDesconocidos = false } = {}) {
     } catch (e) {
       hecho.fallos.push(`cola de ${c.cliente}: ${e.message}`)
     }
+    avanzar('colas')
   }
 
   /**
@@ -343,6 +358,7 @@ export async function reparar(routerId, { borrarDesconocidos = false } = {}) {
     } catch (e) {
       hecho.fallos.push(`lease de ${l.cliente}: ${e.message}`)
     }
+    avanzar('leases')
   }
 
   /**
@@ -376,6 +392,7 @@ export async function reparar(routerId, { borrarDesconocidos = false } = {}) {
     } catch (e) {
       hecho.fallos.push(`${m.accion} ${m.ip}: ${e.message}`)
     }
+    avanzar('lista de morosos')
   }
 
   // Lo que el sistema no conoce, solo si se pidió. Un secret desconocido puede
@@ -388,6 +405,7 @@ export async function reparar(routerId, { borrarDesconocidos = false } = {}) {
       } catch (e) {
         hecho.fallos.push(`borrar ${s.usuario}: ${e.message}`)
       }
+      avanzar('borrando desconocidos')
     }
     for (const b of plan.desconocidos.bloqueos) {
       try {
@@ -396,6 +414,7 @@ export async function reparar(routerId, { borrarDesconocidos = false } = {}) {
       } catch (e) {
         hecho.fallos.push(`desbloquear ${b.ip}: ${e.message}`)
       }
+      avanzar('borrando desconocidos')
     }
   }
 

@@ -272,6 +272,7 @@ export const api = {
     configurar: (id, datos) => post(`/api/mikrotik/${id}/configurar`, datos),
     revisarReparacion: (id) => get(`/api/mikrotik/${id}/reparar`),
     reparar: (id, datos) => post(`/api/mikrotik/${id}/reparar`, datos),
+    estadoReparacion: (id) => get(`/api/mikrotik/${id}/reparar/estado`),
 
     escaneo: (id, { lista, fuentes } = {}) =>
       get(`/api/mikrotik/${id}/escaneo${qs({ lista, fuentes: fuentes?.join(',') })}`),
