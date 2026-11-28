@@ -226,8 +226,72 @@ async function devolverServicio(lista, equipo) {
 /** Cuántas veces se reintenta un pedido de reconexión antes de dejarlo. */
 const TOPE_INTENTOS_RECONEXION = 100
 
+/**
+ * Los pedidos de quien la oficina pasó a "activo" a mano (migración 243).
+ *
+ * No pasan por la vista de la deuda: activar a mano es una decisión de la
+ * oficina, y la ficha ya dice "activo". Lo único que falta es que el router
+ * diga lo mismo. `reactivarServicio` busca la IP en la lista de morosos —sirve
+ * también para los cortes que vinieron del sistema anterior, sin registro— y
+ * cierra el bloqueo en `firewall_bloqueos`.
+ *
+ * Si el router no responde, el pedido queda abierto con el error y se
+ * reintenta, con el mismo tope que los demás. Después de eso lo cubre "Reparar
+ * el router", que ve una ficha activa con la IP en la lista.
+ */
+export async function atenderActivacionesManuales() {
+  const { data, error } = await db()
+    .from('reconexiones_pendientes')
+    .select('id, cliente_id, intentos, clientes(nombre, ip)')
+    .is('procesado_en', null)
+    .eq('motivo', 'manual')
+    .order('creado_en')
+  if (error || !data?.length) return { reconectados: [], fallidos: [] }
+
+  const reconectados = []
+  const fallidos = []
+  for (const p of data) {
+    const nombre = p.clientes?.nombre ?? '—'
+    const r = await reactivarServicio(p.cliente_id, { motivo: 'Activado a mano desde la ficha' })
+    if (r.ok) {
+      reconectados.push({ cliente: nombre, ip: p.clientes?.ip ?? null, nota: r.nota })
+      await db()
+        .from('reconexiones_pendientes')
+        .update({ procesado_en: new Date().toISOString(), error: null })
+        .eq('id', p.id)
+      continue
+    }
+    const intentos = (p.intentos ?? 0) + 1
+    fallidos.push({ accion: 'reconectar', cliente: nombre, ip: p.clientes?.ip ?? null, error: r.nota })
+    await db()
+      .from('reconexiones_pendientes')
+      .update({
+        error: r.nota,
+        intentos,
+        ...(intentos >= TOPE_INTENTOS_RECONEXION
+          ? { procesado_en: new Date().toISOString(), error: `Se dejó de reintentar tras ${intentos} intentos: ${r.nota}` }
+          : {}),
+      })
+      .eq('id', p.id)
+  }
+  return { reconectados, fallidos }
+}
+
 export async function ejecutarReconexiones() {
-  const { data, error } = await db().from('v_reconexiones_a_procesar').select('*')
+  const manuales = await atenderActivacionesManuales()
+  const r0 = await ejecutarReconexionesDeMora()
+  return {
+    ...r0,
+    reconectados: [...manuales.reconectados, ...(r0?.reconectados ?? [])],
+    fallidos: [...manuales.fallidos, ...(r0?.fallidos ?? [])],
+  }
+}
+
+async function ejecutarReconexionesDeMora() {
+  const { data: todo, error } = await db().from('v_reconexiones_a_procesar').select('*')
+  // Los manuales los atiende `atenderActivacionesManuales`: si además salieran
+  // por acá, se reconectaría dos veces.
+  const data = (todo ?? []).filter((p) => p.motivo !== 'manual')
 
   if (error) {
     // Sin la cola todavía, se cae a la barrida completa: es más lenta pero no

@@ -6176,16 +6176,19 @@ test('cerrar un ticket: solución, foto del lugar y firma; lo raro pide justific
   await sesion(db, null)
   const ADMIN = 'a2410000-0000-0000-0000-000000000001'
   const T = 'e2410000-0000-0000-0000-000000000001'
+  // Horas fijas (mediodía de hoy, hora del ISP): con NOW() la prueba fallaba
+  // corrida pasada la medianoche, porque la llegada caía en el día anterior.
+  const MEDIODIA = `((date_trunc('day', NOW() AT TIME ZONE zona_horaria()) + INTERVAL '12 hours') AT TIME ZONE zona_horaria())`
   await db.exec(`
     INSERT INTO auth.users (id, email) VALUES ('${ADMIN}', 'o241@demo.ec');
     INSERT INTO usuarios_sistema (id, auth_id, usuario, email, nombre, apellido, rol, permisos, activo) VALUES
       ('c2410000-0000-0000-0000-000000000001', '${ADMIN}', 'o241', 'o241@demo.ec', 'O', 'P', 'admin', '[]'::jsonb, true);
     INSERT INTO tickets (id, nombre, estado, latitud, longitud, llegada_at, llegada_lat, llegada_lng)
-      VALUES ('${T}', 'Abonado 241', 'en_proceso', -1.0, -79.0, NOW() - INTERVAL '30 minutes', -1.0, -79.0);
+      VALUES ('${T}', 'Abonado 241', 'en_proceso', -1.0, -79.0, ${MEDIODIA}, -1.0, -79.0);
   `)
   await sesion(db, ADMIN)
   const cerrar = (extra = '') =>
-    db.query(`UPDATE tickets SET estado = 'resuelto', firma_b64 = 'x', cerrado_at = NOW(),
+    db.query(`UPDATE tickets SET estado = 'resuelto', firma_b64 = 'x', cerrado_at = llegada_at + INTERVAL '30 minutes',
                      solucion = 'Se cambió el conector de la roseta y se probó la navegación' ${extra}
                WHERE id = '${T}'`)
   const rechaza = async (p, texto) => {
@@ -6197,9 +6200,9 @@ test('cerrar un ticket: solución, foto del lugar y firma; lo raro pide justific
   // Sin foto.
   await rechaza(cerrar(', cierre_lat = -1.0, cierre_lng = -79.0'), 'foto')
   // Una foto de antes de llegar no cuenta.
-  await db.query(`INSERT INTO ticket_adjuntos (ticket_id, ruta, created_at) VALUES ('${T}', 'vieja.jpg', NOW() - INTERVAL '2 hours')`)
+  await db.query(`INSERT INTO ticket_adjuntos (ticket_id, ruta, created_at) VALUES ('${T}', 'vieja.jpg', ${MEDIODIA} - INTERVAL '2 hours')`)
   await rechaza(cerrar(', cierre_lat = -1.0, cierre_lng = -79.0'), 'foto')
-  await db.query(`INSERT INTO ticket_adjuntos (ticket_id, ruta) VALUES ('${T}', 'lugar.jpg')`)
+  await db.query(`INSERT INTO ticket_adjuntos (ticket_id, ruta, created_at) VALUES ('${T}', 'lugar.jpg', ${MEDIODIA} + INTERVAL '10 minutes')`)
   // Cerrado a 11 km del domicilio, sin justificar.
   await rechaza(cerrar(', cierre_lat = -1.1, cierre_lng = -79.0'), 'justificación.*lejos')
   // Sin GPS, sin justificar.
@@ -6214,11 +6217,16 @@ test('cerrar un ticket: solución, foto del lugar y firma; lo raro pide justific
 
   // A los 2 minutos de llegar, en el lugar: pide justificación por rápido.
   await sesion(db, null)
-  await db.query(`UPDATE tickets SET estado = 'en_proceso', llegada_at = NOW() - INTERVAL '2 minutes' WHERE id = '${T}'`)
+  await db.query(`UPDATE tickets SET estado = 'en_proceso', llegada_at = ${MEDIODIA} + INTERVAL '2 hours' WHERE id = '${T}'`)
   assert.deepEqual((await fila(db, `SELECT cierre_alertas FROM tickets WHERE id = '${T}'`)).cierre_alertas, [])
-  await db.query(`INSERT INTO ticket_adjuntos (ticket_id, ruta) VALUES ('${T}', 'otra.jpg')`)
+  await db.query(`INSERT INTO ticket_adjuntos (ticket_id, ruta, created_at) VALUES ('${T}', 'otra.jpg', ${MEDIODIA} + INTERVAL '2 hours 1 minute')`)
   await sesion(db, ADMIN)
-  await rechaza(cerrar(', cierre_lat = -1.0, cierre_lng = -79.0'), 'rapido')
+  await rechaza(
+    db.query(`UPDATE tickets SET estado = 'resuelto', firma_b64 = 'x', cerrado_at = llegada_at + INTERVAL '2 minutes',
+                     solucion = 'Se cambió el conector de la roseta y se probó la navegación', cierre_lat = -1.0, cierre_lng = -79.0
+               WHERE id = '${T}'`),
+    'rapido',
+  )
 
   // Fuera de la aplicación (SQL Editor) no se exige.
   await sesion(db, null)
@@ -6236,5 +6244,43 @@ test('la calidad de los cierres: por quién cerró, con lo observado de cada tic
   assert.deepEqual({ ...t }, { rapido: true, lejos: false, sin_foto: false, otro_dia: false, observado: true, tecnico: 'O P' })
   const f = await fila(db, `SELECT cerrados, observados, rapidos, pct_observados FROM v_cierres_tecnico WHERE cerrado_por = '${ADMIN}'`)
   assert.deepEqual([Number(f.cerrados), Number(f.observados), Number(f.rapidos), Number(f.pct_observados)], [1, 1, 1, 100])
+  await sesion(db, null)
+})
+
+test('activar a mano a un cortado pide la reconexión al router, aunque deba', async () => {
+  await sesion(db, null)
+  const ADMIN = 'a2410000-0000-0000-0000-000000000001' // el de la 241
+  const R = 'f2430000-0000-0000-0000-000000000001'
+  const C = 'c2430000-0000-0000-0000-000000000001'
+  const C2 = 'c2430000-0000-0000-0000-000000000002'
+  await db.exec(`
+    INSERT INTO routers_mikrotik (id, nombre, ip_host, usuario, password_encrypted) VALUES ('${R}', 'RB 243', '10.0.0.243', 'u', 'x');
+    INSERT INTO clientes (id, nombre, estado, ip, router_id) VALUES
+      ('${C}', 'CORTADO 243', 'cortado', '10.243.0.5', '${R}'),
+      ('${C2}', 'OTRO 243', 'cortado', '10.243.0.6', '${R}');
+    -- Ya tenía el pedido del pago, que se descartaría por la deuda.
+    INSERT INTO reconexiones_pendientes (cliente_id, motivo, creado_en) VALUES ('${C}', 'pago', NOW() - INTERVAL '1 hour');
+  `)
+  const pendientes = async (id) =>
+    (await db.query(`SELECT motivo FROM reconexiones_pendientes WHERE cliente_id = '${id}' AND procesado_en IS NULL`)).rows
+
+  // La oficina lo pasa a activo: el pedido abierto pasa a ser manual, uno solo.
+  await sesion(db, ADMIN)
+  await db.query(`UPDATE clientes SET estado = 'activo' WHERE id = '${C}'`)
+  assert.deepEqual(await pendientes(C), [{ motivo: 'manual' }])
+
+  // La limpieza no lo descarta aunque no esté "en condiciones de reconexión".
+  await sesion(db, null)
+  await db.query(`SELECT limpiar_reconexiones_vencidas()`)
+  assert.deepEqual(await pendientes(C), [{ motivo: 'manual' }])
+
+  // Lo que hace el propio sistema (sin sesión) no pide nada.
+  await db.query(`UPDATE clientes SET estado = 'activo' WHERE id = '${C2}'`)
+  assert.deepEqual(await pendientes(C2), [])
+
+  // Otro cambio de la ficha tampoco.
+  await sesion(db, ADMIN)
+  await db.query(`UPDATE clientes SET nombre = 'OTRO 243 B' WHERE id = '${C2}'`)
+  assert.deepEqual(await pendientes(C2), [])
   await sesion(db, null)
 })
