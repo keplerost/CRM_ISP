@@ -99,20 +99,34 @@ async function leerTablero(perfil) {
      *
      * Esa es la peor forma de fallar: no parece un error, parece un hecho.
      */
-    supabase
-      .from('tickets')
-      .select(
-        'id, numero, nombre, tipo_incidencia, descripcion, estado, prioridad, direccion, fecha_visita, franja, created_at, salida_at, llegada_at, cerrado_at',
-      )
-      .order('created_at', { ascending: false })
-      .limit(30)
-      .then(({ data, error }) => {
+    //
+    // Los pendientes van TODOS y el límite es solo para los cerrados. Con un
+    // `limit(30)` sobre todo junto, en una cuadrilla con muchos trabajos los
+    // cerrados recientes dejaban afuera a los pendientes más viejos.
+    (() => {
+      const COLUMNAS =
+        'id, numero, nombre, tipo_incidencia, descripcion, estado, prioridad, direccion, fecha_visita, franja, created_at, salida_at, llegada_at, cerrado_at'
+      return Promise.all([
+        supabase
+          .from('tickets')
+          .select(COLUMNAS)
+          .not('estado', 'in', '(resuelto,cancelado)')
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('tickets')
+          .select(COLUMNAS)
+          .in('estado', ['resuelto', 'cancelado'])
+          .order('created_at', { ascending: false })
+          .limit(30),
+      ]).then(([abiertos, cerrados]) => {
         // El error se propaga en vez de convertirse en una lista vacía. Una
         // lista vacía es una afirmación —"no hay nada"— y esta pantalla no
         // puede afirmar eso cuando lo que pasó es que no pudo preguntar.
+        const error = abiertos.error ?? cerrados.error
         if (error) throw error
-        return data ?? []
-      }),
+        return [...(abiertos.data ?? []), ...(cerrados.data ?? [])]
+      })
+    })(),
 
     // Va por la vista y no por el middleware: son datos que ya están en la base
     // y una llamada HTTP más es una espera más en una conexión de celular.

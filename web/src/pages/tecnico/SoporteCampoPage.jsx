@@ -95,17 +95,30 @@ export default function SoporteCampoPage() {
     // de OrdenesPage — la seguridad no vive en la pantalla.
     try {
       const r = await conCache(`tickets:${perfil?.id ?? 'anonimo'}`, async () => {
-        const { data, error: err } = await supabase
-          .from('tickets')
-          .select('*')
-          .order('created_at', { ascending: false })
-          .limit(60)
+        // Los pendientes, TODOS; el límite solo para los cerrados. Con un
+        // `limit(60)` sobre todo junto, los cerrados nuevos empujaban fuera de
+        // la lista a los pendientes más viejos —un atrasado de hace semanas, o
+        // uno de cuadrilla con muchos trabajos— y el técnico dejaba de verlos.
+        const [abiertos, cerrados] = await Promise.all([
+          supabase
+            .from('tickets')
+            .select('*')
+            .not('estado', 'in', '(resuelto,cancelado)')
+            .order('created_at', { ascending: false }),
+          supabase
+            .from('tickets')
+            .select('*')
+            .in('estado', ['resuelto', 'cancelado'])
+            .order('created_at', { ascending: false })
+            .limit(60),
+        ])
         // El error se propaga. La primera versión lo descartaba y ordenaba por
         // una columna inexistente: la consulta fallaba entera y la pantalla
         // decía "no tenés tickets asignados" con el ticket ahí, asignado. Un
         // error que se ve como un hecho es peor que un error.
+        const err = abiertos.error ?? cerrados.error
         if (err) throw err
-        return data ?? []
+        return [...(abiertos.data ?? []), ...(cerrados.data ?? [])]
       })
       setTickets(r.datos)
       setDeCache(r.deCache ? r.minutos : null)
