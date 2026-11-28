@@ -221,6 +221,49 @@ export function distanciaEnMetros(a, b) {
  */
 export const RADIO_LLEGADA_M = 250
 
+/**
+ * Lo que tiene que tener un cierre (migración 241).
+ *
+ * Los mismos números que exige la base: si se cambian acá, se cambian allá.
+ */
+export const MIN_SOLUCION = 30
+export const MIN_JUSTIFICACION = 20
+/** Más lejos que esto del domicilio, el cierre pide justificación. */
+export const RADIO_CIERRE_M = 300
+/** Menos que esto entre la llegada y el cierre, también. */
+export const MIN_MINUTOS_EN_SITIO = 10
+
+export const ALERTAS_CIERRE = {
+  lejos: `marcado a más de ${RADIO_CIERRE_M} m del domicilio`,
+  sin_gps: 'sin ubicación al cerrar',
+  otro_dia: 'cerrado otro día que el de la llegada',
+  rapido: `menos de ${MIN_MINUTOS_EN_SITIO} minutos en el lugar`,
+}
+
+/**
+ * Lo raro de un cierre, con las mismas reglas que `ticket_exige_cierre()`.
+ * Se calcula antes de mandarlo para pedir la justificación en la pantalla y no
+ * enterarse por un rechazo de la base.
+ */
+export function alertasDelCierre(t, pos, ahora = new Date()) {
+  const alertas = []
+  const casa = t.latitud != null && t.longitud != null ? { lat: Number(t.latitud), lng: Number(t.longitud) } : null
+  const llegada = t.llegada_lat != null ? { lat: Number(t.llegada_lat), lng: Number(t.llegada_lng) } : null
+
+  if (!pos) alertas.push('sin_gps')
+
+  const alCerrar = pos && (casa ?? llegada) ? distanciaEnMetros(casa ?? llegada, pos) : null
+  const alLlegar = casa && llegada ? distanciaEnMetros(casa, llegada) : null
+  if ((alCerrar ?? 0) > RADIO_CIERRE_M || (alLlegar ?? 0) > RADIO_CIERRE_M) alertas.push('lejos')
+
+  if (t.llegada_at) {
+    const lleg = new Date(t.llegada_at)
+    if (ahora.toDateString() !== lleg.toDateString() && ahora > lleg) alertas.push('otro_dia')
+    if (ahora - lleg < MIN_MINUTOS_EN_SITIO * 60000) alertas.push('rapido')
+  }
+  return alertas
+}
+
 /** La ubicación del dispositivo, o null si no se pudo. */
 export function ubicacionActual({ timeout = 12_000 } = {}) {
   return new Promise((resolve) => {

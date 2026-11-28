@@ -6171,3 +6171,56 @@ test('el tramo con GPS entra al mapa con sus postes; el estado cuenta ONUs caíd
   await sesion(db, null)
   await db.exec(sql)
 })
+
+test('cerrar un ticket: solución, foto del lugar y firma; lo raro pide justificación', async () => {
+  await sesion(db, null)
+  const ADMIN = 'a2410000-0000-0000-0000-000000000001'
+  const T = 'e2410000-0000-0000-0000-000000000001'
+  await db.exec(`
+    INSERT INTO auth.users (id, email) VALUES ('${ADMIN}', 'o241@demo.ec');
+    INSERT INTO usuarios_sistema (id, auth_id, usuario, email, nombre, apellido, rol, permisos, activo) VALUES
+      ('c2410000-0000-0000-0000-000000000001', '${ADMIN}', 'o241', 'o241@demo.ec', 'O', 'P', 'admin', '[]'::jsonb, true);
+    INSERT INTO tickets (id, nombre, estado, latitud, longitud, llegada_at, llegada_lat, llegada_lng)
+      VALUES ('${T}', 'Abonado 241', 'en_proceso', -1.0, -79.0, NOW() - INTERVAL '30 minutes', -1.0, -79.0);
+  `)
+  await sesion(db, ADMIN)
+  const cerrar = (extra = '') =>
+    db.query(`UPDATE tickets SET estado = 'resuelto', firma_b64 = 'x', cerrado_at = NOW(),
+                     solucion = 'Se cambió el conector de la roseta y se probó la navegación' ${extra}
+               WHERE id = '${T}'`)
+  const rechaza = async (p, texto) => {
+    await assert.rejects(p, (e) => e.code === '23514' && new RegExp(texto, 'i').test(e.message))
+  }
+
+  // Sin solución que diga algo.
+  await rechaza(db.query(`UPDATE tickets SET estado = 'resuelto', firma_b64 = 'x', solucion = 'Cambio de equipo' WHERE id = '${T}'`), '30 letras')
+  // Sin foto.
+  await rechaza(cerrar(', cierre_lat = -1.0, cierre_lng = -79.0'), 'foto')
+  // Una foto de antes de llegar no cuenta.
+  await db.query(`INSERT INTO ticket_adjuntos (ticket_id, ruta, created_at) VALUES ('${T}', 'vieja.jpg', NOW() - INTERVAL '2 hours')`)
+  await rechaza(cerrar(', cierre_lat = -1.0, cierre_lng = -79.0'), 'foto')
+  await db.query(`INSERT INTO ticket_adjuntos (ticket_id, ruta) VALUES ('${T}', 'lugar.jpg')`)
+  // Cerrado a 11 km del domicilio, sin justificar.
+  await rechaza(cerrar(', cierre_lat = -1.1, cierre_lng = -79.0'), 'justificación.*lejos')
+  // Sin GPS, sin justificar.
+  await rechaza(cerrar(''), 'sin_gps')
+  // Lejos pero justificado: cierra y queda observado.
+  await cerrar(`, cierre_lat = -1.1, cierre_lng = -79.0, cierre_justificacion = 'La coordenada del abonado está mal cargada'`)
+  const r = await fila(db, `SELECT estado, cierre_alertas, cierre_distancia_m FROM tickets WHERE id = '${T}'`)
+  assert.equal(r.estado, 'resuelto')
+  assert.deepEqual(r.cierre_alertas, ['lejos'])
+  assert.ok(r.cierre_distancia_m > 10000)
+  assert.equal((await fila(db, `SELECT cierre_alertas FROM v_tickets WHERE id = '${T}'`)).cierre_alertas.length, 1)
+
+  // A los 2 minutos de llegar, en el lugar: pide justificación por rápido.
+  await sesion(db, null)
+  await db.query(`UPDATE tickets SET estado = 'en_proceso', llegada_at = NOW() - INTERVAL '2 minutes' WHERE id = '${T}'`)
+  assert.deepEqual((await fila(db, `SELECT cierre_alertas FROM tickets WHERE id = '${T}'`)).cierre_alertas, [])
+  await db.query(`INSERT INTO ticket_adjuntos (ticket_id, ruta) VALUES ('${T}', 'otra.jpg')`)
+  await sesion(db, ADMIN)
+  await rechaza(cerrar(', cierre_lat = -1.0, cierre_lng = -79.0'), 'rapido')
+
+  // Fuera de la aplicación (SQL Editor) no se exige.
+  await sesion(db, null)
+  await db.query(`UPDATE tickets SET estado = 'resuelto' WHERE id = '${T}'`)
+})

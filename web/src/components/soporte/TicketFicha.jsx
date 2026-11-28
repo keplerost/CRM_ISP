@@ -38,6 +38,10 @@ import {
   FRANJAS,
   PRIORIDADES,
   RADIO_LLEGADA_M,
+  ALERTAS_CIERRE,
+  MIN_JUSTIFICACION,
+  MIN_SOLUCION,
+  alertasDelCierre,
   TRANSICIONES,
   comprimirImagen,
   distanciaEnMetros,
@@ -101,7 +105,11 @@ export default function TicketFicha({ ticket, onCambio, onError }) {
     firmante_cedula: '',
     firma_b64: null,
     checklist: {},
+    justificacion: '',
   })
+  // Lo raro del cierre (241): se calcula al apretar "Cerrar" y, si hay algo,
+  // aparece el campo para justificarlo.
+  const [alertasCierre, setAlertasCierre] = useState([])
 
   const archivoRef = useRef(null)
   const [ubicando, setUbicando] = useState(false)
@@ -344,16 +352,34 @@ export default function TicketFicha({ ticket, onCambio, onError }) {
     await recargar()
   }
 
+  /**
+   * Cerrar como resuelto (241).
+   *
+   * Lo mismo que exige la base, dicho acá antes: solución con contenido, al
+   * menos una foto tomada en el lugar, la verificación completa y la firma. Y
+   * si el cierre tiene algo raro —lejos del domicilio, sin GPS, otro día, a los
+   * pocos minutos de llegar— se pide por qué antes de mandarlo.
+   */
   async function cerrarTicket(e) {
     e.preventDefault()
-    if (!cierre.firma_b64) {
-      return onError?.(new Error('Falta la firma de conformidad del abonado'))
+    if (faltaParaCerrar.length) {
+      return onError?.(new Error(`Para cerrar falta: ${faltaParaCerrar.join(' · ')}`))
     }
 
     setGuardando(true)
     onError?.(null)
 
     try {
+      const pos = await ubicacionActual()
+      const ahora = new Date()
+      const alertas = alertasDelCierre(t, pos, ahora)
+      setAlertasCierre(alertas)
+      if (alertas.length && cierre.justificacion.trim().length < MIN_JUSTIFICACION) {
+        return onError?.(
+          new Error('Este cierre necesita una justificación: escribí abajo, junto al botón, por qué.'),
+        )
+      }
+
       const { data: sesion } = await supabase.auth.getUser()
       // Un solo botón, con o sin señal. Sin conexión el cierre queda en la cola
       // y sale solo; la franja de arriba dice que falta enviarlo.
@@ -369,8 +395,12 @@ export default function TicketFicha({ ticket, onCambio, onError }) {
         firma_b64: cierre.firma_b64,
         firmante_nombre: cierre.firmante_nombre?.trim() || null,
         firmante_cedula: cierre.firmante_cedula?.trim() || null,
-        cerrado_at: new Date().toISOString(),
+        cerrado_at: ahora.toISOString(),
         cerrado_por: sesion?.user?.id ?? null,
+        cierre_lat: pos?.lat ?? null,
+        cierre_lng: pos?.lng ?? null,
+        cierre_precision_m: pos?.precision ? Math.round(pos.precision) : null,
+        cierre_justificacion: alertas.length ? cierre.justificacion.trim() : null,
       }
 
       const r = await campoApi.actualizarTicket(t.id, campos)
@@ -378,7 +408,7 @@ export default function TicketFicha({ ticket, onCambio, onError }) {
       // La pantalla refleja el cierre en los dos casos: para el técnico el
       // trabajo terminó. Lo que distingue "enviado" de "falta enviar" es la
       // franja de arriba, que no se puede cerrar mientras haya pendientes.
-      setT((v) => ({ ...v, ...campos }))
+      setT((v) => ({ ...v, ...campos, cierre_alertas: alertas }))
       if (r.encolado) return
 
       await recargar()
@@ -391,6 +421,21 @@ export default function TicketFicha({ ticket, onCambio, onError }) {
   }
 
   const faltan = puntos.filter((p) => !cierre.checklist[p.clave]).length
+
+  // Las fotos que cuentan son las del lugar: subidas después de marcar la
+  // llegada (con 5 min de margen por el reloj del celular). Igual que la base.
+  const desdeLlegada = t.llegada_at ? new Date(t.llegada_at).getTime() - 5 * 60000 : null
+  const fotosDelLugar = adjuntos.filter(
+    (a) => desdeLlegada == null || new Date(a.created_at).getTime() >= desdeLlegada,
+  ).length
+  const largoSolucion = cierre.solucion.trim().length
+
+  const faltaParaCerrar = [
+    largoSolucion < MIN_SOLUCION && `contar qué se hizo (${largoSolucion}/${MIN_SOLUCION} letras)`,
+    fotosDelLugar === 0 && 'una foto del trabajo tomada en el lugar',
+    faltan > 0 && `${faltan} punto(s) de la verificación`,
+    !cierre.firma_b64 && 'la firma del abonado',
+  ].filter(Boolean)
 
   return (
     <div className="space-y-4">
@@ -808,12 +853,15 @@ export default function TicketFicha({ ticket, onCambio, onError }) {
 
               {faltan > 0 && (
                 <p className="text-[11px] text-amber-300">
-                  Quedan {faltan} sin marcar. Se puede cerrar igual, pero queda registrado así.
+                  Quedan {faltan} sin marcar. Hay que verificarlos todos para cerrar.
                 </p>
               )}
             </div>
 
-            <Field label="Qué se hizo" hint="Lo que el próximo técnico necesita saber">
+            <Field
+              label="Qué se encontró y qué se hizo"
+              hint={`Lo que el próximo técnico necesita saber. Al menos ${MIN_SOLUCION} letras (${largoSolucion}).`}
+            >
               <Textarea
                 rows={3}
                 value={cierre.solucion}
@@ -854,11 +902,24 @@ export default function TicketFicha({ ticket, onCambio, onError }) {
               />
             </div>
 
-            {!cierre.firma_b64 && (
+            {faltaParaCerrar.length > 0 && (
               <Aviso tipo="alerta">
-                Sin la firma del abonado el ticket no se cierra: es lo que respalda que el trabajo
-                se hizo y que quedó conforme.
+                Para cerrar falta: {faltaParaCerrar.join(' · ')}. Es lo que respalda que el trabajo
+                se hizo en el lugar y que el abonado quedó conforme.
               </Aviso>
+            )}
+
+            {alertasCierre.length > 0 && (
+              <Field
+                label="Por qué se cierra así"
+                hint={`${alertasCierre.map((a) => ALERTAS_CIERRE[a]).join(' · ')}. Queda para que la oficina lo revise.`}
+              >
+                <Textarea
+                  rows={2}
+                  value={cierre.justificacion}
+                  onChange={(e) => setCierre((c) => ({ ...c, justificacion: e.target.value }))}
+                />
+              </Field>
             )}
 
             <Button
@@ -866,7 +927,10 @@ export default function TicketFicha({ ticket, onCambio, onError }) {
               variante="primario"
               icon={Check}
               cargando={guardando}
-              disabled={!cierre.firma_b64}
+              disabled={
+                faltaParaCerrar.length > 0 ||
+                (alertasCierre.length > 0 && cierre.justificacion.trim().length < MIN_JUSTIFICACION)
+              }
               className="w-full"
             >
               Cerrar como resuelto
@@ -881,7 +945,18 @@ export default function TicketFicha({ ticket, onCambio, onError }) {
           <dl className="grid gap-3 sm:grid-cols-2">
             <Dato etiqueta="Resuelto" valor={fechaHora(t.cerrado_at)} />
             <Dato etiqueta="Firmó" valor={[t.firmante_nombre, t.firmante_cedula].filter(Boolean).join(' · ')} />
+            <Dato
+              etiqueta="Distancia al cerrar"
+              valor={t.cierre_distancia_m != null ? `${t.cierre_distancia_m} m` : null}
+            />
           </dl>
+
+          {t.cierre_alertas?.length > 0 && (
+            <Aviso tipo="alerta">
+              Cierre observado: {t.cierre_alertas.map((a) => ALERTAS_CIERRE[a] ?? a).join(' · ')}.
+              {t.cierre_justificacion && <> Justificación: “{t.cierre_justificacion}”</>}
+            </Aviso>
+          )}
 
           {t.solucion && (
             <p className="mt-3 whitespace-pre-wrap rounded-lg bg-[#F6F8FB] p-3 text-sm text-slate-200">
