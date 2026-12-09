@@ -4,6 +4,7 @@ import { supabase } from '../../lib/supabaseClient'
 import { Card, SkeletonTabla } from '../ui'
 import { duracion } from '../../lib/alertas'
 import { etiquetaIncidencia } from '../../lib/soporte'
+import { usePermisos } from '../../lib/AuthContext'
 
 /**
  * Las horas que cada técnico pasa en tickets, y cuánto tarda cada tipo
@@ -50,6 +51,7 @@ export function HorasTecnicos({ mes }) {
   const [cargando, setCargando] = useState(true)
   const [falta, setFalta] = useState(false)
   const [abierto, setAbierto] = useState(null)
+  const [recarga, setRecarga] = useState(0)
 
   useEffect(() => {
     if (!mes) {
@@ -73,7 +75,7 @@ export function HorasTecnicos({ mes }) {
     return () => {
       vivo = false
     }
-  }, [mes])
+  }, [mes, recarga])
 
   const tecnicos = useMemo(() => {
     const porTec = new Map()
@@ -185,6 +187,7 @@ export function HorasTecnicos({ mes }) {
               </tbody>
             </table>
           </div>
+          <ViajeMaximo onCambio={() => setRecarga((n) => n + 1)} />
           <p className="mt-3 text-[11px] text-slate-500">
             Tocá un técnico para verlo por semana y por día. Los tickets de una cuadrilla sin técnico
             asignado cuentan para cada integrante: fueron todos. Un ticket cerrado al día siguiente
@@ -194,6 +197,95 @@ export function HorasTecnicos({ mes }) {
         </>
       )}
     </Card>
+  )
+}
+
+/**
+ * El viaje más largo que se cuenta (migración 245). Un viaje más largo no es
+ * viaje: el técnico marcó la salida y en el medio almorzó o pasó por bodega.
+ * Lo cambia quien puede editar los plazos de atención.
+ */
+function ViajeMaximo({ onCambio }) {
+  const { puede } = usePermisos()
+  const editable = puede('soporte.asignar') || puede('ajustes.editar')
+  const [actual, setActual] = useState(null)
+  const [valor, setValor] = useState('')
+  const [estado, setEstado] = useState(null)
+
+  useEffect(() => {
+    supabase
+      .from('config_soporte')
+      .select('viaje_maximo_min')
+      .eq('id', 1)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (data) {
+          setActual(data.viaje_maximo_min)
+          setValor(String(data.viaje_maximo_min))
+        }
+      })
+  }, [])
+
+  // Sin la 245 no hay ajuste: no se muestra nada.
+  if (actual == null) return null
+
+  async function guardar() {
+    const n = Number(valor)
+    if (!(Number.isInteger(n) && n >= 15 && n <= 480)) {
+      setEstado('Tiene que ser un número entero entre 15 y 480 minutos.')
+      return
+    }
+    setEstado('Guardando…')
+    const { data, error } = await supabase
+      .from('config_soporte')
+      .update({ viaje_maximo_min: n, actualizado_en: new Date().toISOString() })
+      .eq('id', 1)
+      .select('viaje_maximo_min')
+    if (error || !data?.length) {
+      setEstado(error?.message ?? 'No tenés permiso para cambiar este ajuste.')
+      return
+    }
+    setActual(n)
+    setEstado('Guardado.')
+    onCambio?.()
+  }
+
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-slate-800 px-3 py-2 text-xs text-slate-400">
+      <span>Viaje máximo que se cuenta:</span>
+      {editable ? (
+        <>
+          <input
+            type="number"
+            min={15}
+            max={480}
+            value={valor}
+            onChange={(e) => {
+              setValor(e.target.value)
+              setEstado(null)
+            }}
+            className="w-20 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-right tabular-nums text-slate-100"
+          />
+          <span>min</span>
+          {Number(valor) !== actual && (
+            <button
+              type="button"
+              onClick={guardar}
+              className="rounded border border-sky-500 bg-sky-500/15 px-2 py-1 text-sky-300 hover:bg-sky-500/25"
+            >
+              Guardar
+            </button>
+          )}
+        </>
+      ) : (
+        <span className="font-medium text-slate-200">{duracion(actual)}</span>
+      )}
+      {estado && <span className="text-slate-500">{estado}</span>}
+      <span className="basis-full text-[11px] text-slate-500">
+        Un viaje más largo no suma horas: seguramente en el medio hubo almuerzo, una pasada por
+        bodega o una espera. Ese día las horas del ticket cuentan desde la llegada.
+      </span>
+    </div>
   )
 }
 

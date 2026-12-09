@@ -6319,3 +6319,24 @@ test('las horas del técnico: la unión de sus tickets del día, y el tiempo tí
   assert.ok(await fila(db, `SELECT 1 AS x FROM v_tiempo_por_tipo WHERE tipo_incidencia = 'lentitud' AND mes IS NULL`))
   await sesion(db, null)
 })
+
+test('el viaje más largo que se cree: un ajuste, y el que se pasa no suma horas', async () => {
+  const ADMIN = 'a2410000-0000-0000-0000-000000000001'
+  const TEC = 'b2440000-0000-0000-0000-000000000001'
+  const TEC_AUTH = 'a2280000-0000-0000-0000-000000000002' // el técnico de la 228, sin permisos de oficina
+  const ocupado = async () =>
+    Number((await fila(db, `SELECT minutos_ocupado FROM v_horas_tecnico_dia WHERE tecnico_id = '${TEC}' AND dia = '2026-03-10'`)).minutos_ocupado)
+  await sesion(db, ADMIN)
+  assert.equal(Number((await fila(db, `SELECT viaje_maximo_min FROM config_soporte`)).viaje_maximo_min), 90)
+  assert.equal(await ocupado(), 103)
+  // Con 15 min de máximo, los dos viajes de 20 min dejan de contar: 40 + 30 + 3.
+  await db.query(`UPDATE config_soporte SET viaje_maximo_min = 15`)
+  assert.equal(await ocupado(), 73)
+  // Lo edita quien edita los plazos; un técnico no. (El arnés corre como
+  // superusuario y no aplica RLS: se prueba la función de la política.)
+  await sesion(db, TEC_AUTH)
+  assert.equal((await fila(db, `SELECT puede_editar_plazos() AS p`)).p, false)
+  await sesion(db, ADMIN)
+  await db.query(`UPDATE config_soporte SET viaje_maximo_min = 90`)
+  await sesion(db, null)
+})

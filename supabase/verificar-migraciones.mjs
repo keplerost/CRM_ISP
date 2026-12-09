@@ -343,6 +343,11 @@ const MIGRACIONES = [
       ['v_tiempo_por_tipo', ['tipo_incidencia', 'confiables', 'total_mediana']],
     ],
   },
+  {
+    numero: 245,
+    nombre: 'El viaje más largo que se cree',
+    partes: [['config_soporte', ['viaje_maximo_min']]],
+  },
 ]
 
 console.log(`\nBase: ${url}\n`)
