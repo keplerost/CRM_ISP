@@ -4978,6 +4978,11 @@ test('la ruta del día: un trabajo a la vez y el "no se pudo atender"', async ()
  */
 test('el plazo de cada trabajo: espera, en plazo y el aviso antes de vencer', async () => {
   await sesion(db, null)
+  // Las horas de estas pruebas son relativas a NOW(). Con la jornada de la 246
+  // (08:00–17:00) el resultado dependería de la hora en que se corren: se abre
+  // la jornada al día entero, que es como contaba la 219. La prueba de la 246
+  // vuelve a poner el horario de fábrica.
+  await db.query(`UPDATE config_soporte SET jornada_inicio = '00:00', jornada_fin = '24:00'`)
   const TEC = '21900000-0000-0000-0000-0000000000aa'
   const VENCIDO = '21900000-0000-0000-0000-000000000001' // sin internet, 5 h sin llegada
   const POR_VENCER = '21900000-0000-0000-0000-000000000002' // sin internet, 3 h 30 min
@@ -6339,4 +6344,37 @@ test('el viaje más largo que se cree: un ajuste, y el que se pasa no suma horas
   await sesion(db, ADMIN)
   await db.query(`UPDATE config_soporte SET viaje_maximo_min = 90`)
   await sesion(db, null)
+})
+
+test('el plazo corre solo en horario de trabajo, todos los días', async () => {
+  await sesion(db, null)
+  // La prueba de la 220 la reejecuta y deja su versión de v_plazos_trabajo: se
+  // vuelve a correr la 246, que además prueba que es idempotente.
+  await db.exec(readFileSync(join(fileURLToPath(new URL('..', import.meta.url)), 'migracion-246-el-plazo-corre-en-horario-de-trabajo.sql'), 'utf8'))
+  await db.query(`UPDATE config_soporte SET jornada_inicio = '08:00', jornada_fin = '17:00'`)
+  const local = async (desde, horas) =>
+    (await fila(db, `SELECT to_char(vence_en_jornada((TIMESTAMP '${desde}' AT TIME ZONE zona_horaria()), ${horas}) AT TIME ZONE zona_horaria(), 'YYYY-MM-DD HH24:MI') AS v`)).v
+  assert.equal(await local('2026-03-10 09:00', 4), '2026-03-10 13:00')
+  assert.equal(await local('2026-03-10 15:00', 4), '2026-03-11 10:00')
+  assert.equal(await local('2026-03-10 20:00', 4), '2026-03-11 12:00')
+  assert.equal(await local('2026-03-10 06:30', 4), '2026-03-10 12:00')
+  // Justo al cierre: 4 h exactas terminan a las 17:00 del mismo día.
+  assert.equal(await local('2026-03-10 13:00', 4), '2026-03-10 17:00')
+  // 48 h de trabajo = 5 jornadas de 9 h y 3 h más. Sábado y domingo cuentan.
+  assert.equal(await local('2026-03-13 08:00', 48), '2026-03-18 11:00')
+  // El horario es un ajuste.
+  await db.query(`UPDATE config_soporte SET jornada_inicio = '07:00', jornada_fin = '19:00'`)
+  assert.equal(await local('2026-03-10 17:00', 4), '2026-03-11 09:00')
+  await db.query(`UPDATE config_soporte SET jornada_inicio = '08:00', jornada_fin = '17:00'`)
+  await assert.rejects(db.query(`UPDATE config_soporte SET jornada_fin = '07:00'`))
+
+  // La vista lo usa: un "sin internet" (4 h) de las 16:00 vence al otro día a
+  // las 11:00. Una prueba anterior lo dejó en 6 h.
+  await db.query(`UPDATE plazos_atencion SET horas = 4 WHERE clave = 'sin_internet'`)
+  const T = 'e2460000-0000-0000-0000-000000000001'
+  await db.query(`INSERT INTO tickets (id, nombre, estado, tipo_incidencia, created_at)
+                  VALUES ('${T}', 'Plazo 246', 'abierto', 'sin_internet', (TIMESTAMP '2026-03-10 16:00' AT TIME ZONE zona_horaria()))`)
+  const v = await fila(db, `SELECT to_char(vence_at AT TIME ZONE zona_horaria(), 'YYYY-MM-DD HH24:MI') AS v FROM v_plazos_trabajo WHERE id = '${T}'`)
+  assert.equal(v.v, '2026-03-11 11:00')
+  await db.query(`DELETE FROM tickets WHERE id = '${T}'`)
 })

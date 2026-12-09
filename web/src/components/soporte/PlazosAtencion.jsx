@@ -146,18 +146,29 @@ export function PlazosPorTipo() {
   const [borrador, setBorrador] = useState({})
   const [guardando, setGuardando] = useState(null)
   const [error, setError] = useState(null)
+  /**
+   * El horario en que corre el plazo (migración 246). Sin la 246 queda en null
+   * y la tarjeta no lo muestra: el plazo sigue corriendo las 24 horas.
+   */
+  const [jornada, setJornada] = useState(null)
+  const [jornadaBorrador, setJornadaBorrador] = useState(null)
 
   const recargar = useCallback(async () => {
-    const { data, error: err } = await supabase
-      .from('plazos_atencion')
-      .select('clave, nombre, horas')
-      .order('orden')
+    const [{ data, error: err }, j] = await Promise.all([
+      supabase.from('plazos_atencion').select('clave, nombre, horas').order('orden'),
+      supabase.from('config_soporte').select('jornada_inicio, jornada_fin').eq('id', 1).maybeSingle(),
+    ])
     if (err) {
       if (/does not exist|schema cache/i.test(err.message)) return setPlazos([])
       setError(err)
     }
     setPlazos(data ?? [])
     setBorrador({})
+    const jj = j.data?.jornada_inicio
+      ? { inicio: j.data.jornada_inicio.slice(0, 5), fin: j.data.jornada_fin.slice(0, 5) }
+      : null
+    setJornada(jj)
+    setJornadaBorrador(jj)
   }, [])
 
   useEffect(() => {
@@ -173,6 +184,9 @@ export function PlazosPorTipo() {
     [borrador, plazos],
   )
 
+  const jornadaCambiada =
+    jornada && jornadaBorrador && (jornada.inicio !== jornadaBorrador.inicio || jornada.fin !== jornadaBorrador.fin)
+
   async function guardar() {
     setError(null)
     for (const [clave, v] of cambiados) {
@@ -182,7 +196,27 @@ export function PlazosPorTipo() {
         return
       }
     }
+    if (jornadaCambiada && !(jornadaBorrador.fin > jornadaBorrador.inicio)) {
+      setError(new Error('El horario de trabajo tiene que terminar después de empezar.'))
+      return
+    }
     setGuardando(true)
+    if (jornadaCambiada) {
+      const { data, error: err } = await supabase
+        .from('config_soporte')
+        .update({
+          jornada_inicio: jornadaBorrador.inicio,
+          jornada_fin: jornadaBorrador.fin,
+          actualizado_en: new Date().toISOString(),
+        })
+        .eq('id', 1)
+        .select('id')
+      if (err || !data?.length) {
+        setError(err ?? new Error('No tenés permiso para cambiar el horario de trabajo.'))
+        setGuardando(false)
+        return
+      }
+    }
     for (const [clave, v] of cambiados) {
       const { error: err } = await supabase
         .from('plazos_atencion')
@@ -202,14 +236,18 @@ export function PlazosPorTipo() {
   return (
     <Card
       title="Plazos por tipo de trabajo"
-      subtitle="En cuántas horas desde que se registra tiene que llegar el técnico"
+      subtitle={
+        jornada
+          ? `En cuántas horas de trabajo desde que se registra tiene que llegar el técnico. El plazo corre solo de ${jornada.inicio} a ${jornada.fin}, todos los días.`
+          : 'En cuántas horas desde que se registra tiene que llegar el técnico'
+      }
       icon={Timer}
       actions={
         editable && (
           <Button
             variante="primario"
             icon={Save}
-            disabled={cambiados.length === 0 || guardando}
+            disabled={(cambiados.length === 0 && !jornadaCambiada) || guardando}
             onClick={guardar}
           >
             {guardando ? 'Guardando…' : 'Guardar'}
@@ -218,6 +256,36 @@ export function PlazosPorTipo() {
       }
     >
       <ErrorBanner error={error} onCerrar={() => setError(null)} />
+      {jornada && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-slate-800 px-3 py-2 text-sm text-slate-300">
+          <span>Horario de trabajo, de lunes a domingo:</span>
+          {editable ? (
+            <>
+              <Input
+                type="time"
+                value={jornadaBorrador.inicio}
+                onChange={(e) => setJornadaBorrador((j) => ({ ...j, inicio: e.target.value }))}
+                className="w-28"
+              />
+              <span className="text-slate-500">a</span>
+              <Input
+                type="time"
+                value={jornadaBorrador.fin}
+                onChange={(e) => setJornadaBorrador((j) => ({ ...j, fin: e.target.value }))}
+                className="w-28"
+              />
+            </>
+          ) : (
+            <span className="font-medium text-slate-100">
+              {jornada.inicio} a {jornada.fin}
+            </span>
+          )}
+          <span className="basis-full text-[11px] text-slate-500">
+            Fuera de este horario el plazo se detiene: lo que entra después del cierre empieza a
+            correr a la apertura del día siguiente, y lo que no se alcanza a atender sigue al otro día.
+          </span>
+        </div>
+      )}
       <div className="grid gap-x-6 gap-y-2 sm:grid-cols-2 lg:grid-cols-3">
         {plazos.map((p) => (
           <label key={p.clave} className="flex items-center justify-between gap-3 border-b border-slate-800 py-1.5">

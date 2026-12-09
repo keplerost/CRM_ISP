@@ -348,6 +348,12 @@ const MIGRACIONES = [
     nombre: 'El viaje más largo que se cree',
     partes: [['config_soporte', ['viaje_maximo_min']]],
   },
+  {
+    numero: 246,
+    nombre: 'El plazo corre en horario de trabajo',
+    partes: [['config_soporte', ['jornada_inicio', 'jornada_fin']]],
+    funciones: ['vence_en_jornada'],
+  },
 ]
 
 console.log(`\nBase: ${url}\n`)
