@@ -32,7 +32,7 @@ import { puedeEntrar } from '../lib/rutasPermisos'
 import { clientesConVencido, fechaLocal } from '../lib/abonados'
 import { UMBRAL_RX_DBM } from '../components/olt/ONUStatsCard'
 import { ErrorBanner, Skeleton } from '../components/ui'
-import { personalEnCampo } from '../lib/soporte'
+import { COLUMNAS_LISTA_TICKETS, personalEnCampo } from '../lib/soporte'
 import ResumenAreas from '../components/layout/ResumenAreas'
 
 /**
@@ -485,7 +485,7 @@ export default function Dashboard() {
         .select('olt_id, numero, nombre, olt_estado, onus, online, caidas, los')
         .order('numero'),
       supabase.from('v_nodos_red').select('id, nombre, equipo, ip, estado, punto').order('nombre'),
-      supabase.from('v_tickets').select('*').order('created_at', { ascending: false }).limit(80),
+      supabase.from('v_tickets').select(COLUMNAS_LISTA_TICKETS).order('created_at', { ascending: false }).limit(80),
       supabase.from('v_pagos').select('*').order('created_at', { ascending: false }).limit(12),
       supabase.from('v_facturas_por_cobrar').select('client_id, saldo, fecha_vencimiento'),
       supabase.from('v_clientes_ficha').select('id, estado, router_id'),

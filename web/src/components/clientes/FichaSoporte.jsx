@@ -4,7 +4,7 @@ import { ChevronRight, LifeBuoy, Plus } from 'lucide-react'
 import { supabase } from '../../lib/supabaseClient'
 import { Button, Card, Modal } from '../ui'
 import TicketForm from '../soporte/TicketForm'
-import { ESTADOS, PRIORIDADES, etiquetaIncidencia, haceCuanto } from '../../lib/soporte'
+import { COLUMNAS_LISTA_TICKETS, ESTADOS, PRIORIDADES, etiquetaIncidencia, haceCuanto } from '../../lib/soporte'
 
 /**
  * Los tickets de este abonado, dentro de su ficha.
@@ -25,7 +25,7 @@ export default function FichaSoporte({ cliente, onError }) {
     setCargando(true)
     const { data, error } = await supabase
       .from('v_tickets')
-      .select('*')
+      .select(COLUMNAS_LISTA_TICKETS)
       .eq('client_id', cliente.id)
       .order('created_at', { ascending: false })
 

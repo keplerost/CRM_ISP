@@ -14,6 +14,7 @@ import { pareceAdministrativo } from '../lib/pendientes'
 // error se ve como que funciona, que es la peor forma de fallar.
 const NADIE = '00000000-0000-0000-0000-000000000000'
 import {
+  COLUMNAS_LISTA_TICKETS,
   ESTADOS,
   PRIORIDADES,
   coincideTicket,
@@ -130,7 +131,7 @@ export default function SoportePage() {
   const recargar = useCallback(async () => {
     setCargando(true)
 
-    let consulta = supabase.from('v_tickets').select('*')
+    let consulta = supabase.from('v_tickets').select(COLUMNAS_LISTA_TICKETS)
     if (!puede('soporte.ver')) {
       /* Los suyos y los de las cuadrillas que integra: un ticket asignado a la
          cuadrilla es trabajo de todos sus integrantes, no de nadie. */

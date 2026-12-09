@@ -62,6 +62,30 @@ export const TRANSICIONES = {
   cancelado: ['abierto'],
 }
 
+/**
+ * Las columnas de `v_tickets` para las LISTAS: todas menos `firma_b64`.
+ *
+ * La firma del abonado es una imagen guardada como texto, de unos 30 KB cada
+ * una. Con `select('*')`, el dashboard bajaba 2,3 MB para mostrar 80 tickets,
+ * y 2,1 MB eran firmas que ninguna lista muestra: la pantalla quedaba en blanco
+ * varios segundos. La firma se pide solo en la ficha del ticket (TicketPage).
+ *
+ * Si una migración le agrega una columna a `v_tickets` y una lista la necesita,
+ * hay que sumarla acá.
+ */
+export const COLUMNAS_LISTA_TICKETS =
+  'id,numero,client_id,identificacion,nombre,telefono,telefono_whatsapp,direccion,referencia,' +
+  'sector,canton,latitud,longitud,tecnologia,nap_id,puerto_nap,ont_modelo,ont_serie,potencia_dbm,' +
+  'torre_id,cpe_ip,frecuencia,senal_dbm,antena_modelo,tipo_incidencia,descripcion,prioridad,' +
+  'fecha_visita,franja,hora_visita,tecnico_id,cuadrilla_id,estado,solucion,checklist,' +
+  'firmante_nombre,firmante_cedula,material_usado,motivo_cancelacion,cerrado_at,cerrado_por,' +
+  'created_by,created_at,updated_at,salida_at,llegada_at,llegada_lat,llegada_lng,' +
+  'llegada_precision_m,email,ruta_fecha,ruta_orden,reprogramar_desde,demora_motivo,demora_nota,' +
+  'demora_registrada_at,incidencia_otro,ruta_auto,cierre_lat,cierre_lng,cierre_precision_m,' +
+  'cierre_distancia_m,cierre_alertas,cierre_justificacion,codigo,nap,torre,tecnico,' +
+  'tecnico_telefono,cuadrilla,cliente,plan_id,estado_cliente,horas_abierto,visita_atrasada,' +
+  'adjuntos,minutos_en_ruta,minutos_en_sitio,llegada_distancia_m'
+
 export const PRIORIDADES = {
   alta: { label: 'Alta', clase: 'bg-rose-500/15 text-rose-300 border-rose-500/40' },
   media: { label: 'Media', clase: 'bg-amber-500/15 text-amber-300 border-amber-500/40' },
