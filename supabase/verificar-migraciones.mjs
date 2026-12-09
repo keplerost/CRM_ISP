@@ -321,6 +321,28 @@ const MIGRACIONES = [
       ['config_tareas', ['nms_router_fallas', 'nms_gracia_minutos']],
     ],
   },
+  {
+    numero: 241,
+    nombre: 'Un cierre que se sostiene',
+    partes: [['tickets', ['cierre_lat', 'cierre_lng', 'cierre_distancia_m', 'cierre_alertas', 'cierre_justificacion']]],
+  },
+  {
+    numero: 242,
+    nombre: 'La calidad de los cierres',
+    partes: [
+      ['v_cierres_ticket', ['observado', 'rapido', 'lejos', 'otro_dia']],
+      ['v_cierres_tecnico', ['cerrados', 'observados', 'minutos_mediana']],
+    ],
+  },
+  {
+    numero: 244,
+    nombre: 'Las horas de los técnicos',
+    partes: [
+      ['v_tiempos_ticket', ['min_viaje', 'min_sitio', 'confiable']],
+      ['v_horas_tecnico_dia', ['tecnico_id', 'dia', 'minutos_ocupado']],
+      ['v_tiempo_por_tipo', ['tipo_incidencia', 'confiables', 'total_mediana']],
+    ],
+  },
 ]
 
 console.log(`\nBase: ${url}\n`)

@@ -6284,3 +6284,38 @@ test('activar a mano a un cortado pide la reconexión al router, aunque deba', a
   assert.deepEqual(await pendientes(C2), [])
   await sesion(db, null)
 })
+
+test('las horas del técnico: la unión de sus tickets del día, y el tiempo típico por tipo', async () => {
+  const ADMIN = 'a2410000-0000-0000-0000-000000000001'
+  const TEC = 'b2440000-0000-0000-0000-000000000001'
+  const TEC2 = 'b2440000-0000-0000-0000-000000000002'
+  const CU = 'd2440000-0000-0000-0000-000000000001'
+  const h = (hora) => `(TIMESTAMP '2026-03-10 ${hora}' AT TIME ZONE zona_horaria())`
+  await sesion(db, null)
+  await db.exec(`
+    INSERT INTO tecnicos (id, nombre) VALUES ('${TEC}', 'Tec 244'), ('${TEC2}', 'Ayudante 244');
+    INSERT INTO cuadrillas (id, nombre) VALUES ('${CU}', 'Cuadrilla 244');
+    INSERT INTO cuadrilla_miembros (cuadrilla_id, tecnico_id, rol) VALUES ('${CU}', '${TEC}', 'lider'), ('${CU}', '${TEC2}', 'tecnico');
+    INSERT INTO tickets (id, nombre, estado, tipo_incidencia, tecnico_id, cuadrilla_id, salida_at, llegada_at, cerrado_at) VALUES
+      -- 9:00 → 10:00 y 9:50 → 10:40 se pisan: juntos ocupan 100 min, no 110.
+      ('e2440000-0000-0000-0000-000000000001', 'A', 'resuelto', 'lentitud', '${TEC}', NULL, ${h('09:00')}, ${h('09:20')}, ${h('10:00')}),
+      ('e2440000-0000-0000-0000-000000000002', 'B', 'resuelto', 'lentitud', NULL, '${CU}', ${h('09:50')}, ${h('10:10')}, ${h('10:40')}),
+      -- Cerrado a los 3 min de llegar, sin justificar: cuenta las horas, no el tiempo típico.
+      ('e2440000-0000-0000-0000-000000000003', 'C', 'resuelto', 'lentitud', '${TEC}', NULL, NULL, ${h('14:00')}, ${h('14:03')}),
+      -- Cerrado al día siguiente: no sirve ni para lo uno ni para lo otro.
+      ('e2440000-0000-0000-0000-000000000004', 'D', 'resuelto', 'lentitud', '${TEC}', NULL, NULL, ${h('16:00')}, ${h('16:00')} + INTERVAL '1 day');
+    INSERT INTO ticket_adjuntos (ticket_id, ruta, created_at)
+      SELECT id, 'f.jpg', llegada_at + INTERVAL '1 minute' FROM tickets WHERE id::TEXT LIKE 'e244%';
+    UPDATE tickets SET solucion = 'Se reubicó el router y se cambió el canal del WiFi' WHERE id::TEXT LIKE 'e244%';
+  `)
+  await sesion(db, ADMIN)
+  const d = await fila(db, `SELECT tickets, no_confiables, minutos_ocupado, minutos_viaje, minutos_sitio FROM v_horas_tecnico_dia WHERE tecnico_id = '${TEC}' AND dia = '2026-03-10'`)
+  assert.deepEqual([d.tickets, d.no_confiables, d.minutos_ocupado, d.minutos_viaje, d.minutos_sitio].map(Number), [3, 1, 103, 40, 73])
+  // El ayudante solo fue al de la cuadrilla.
+  const a = await fila(db, `SELECT tickets, minutos_ocupado FROM v_horas_tecnico_dia WHERE tecnico_id = '${TEC2}'`)
+  assert.deepEqual([a.tickets, a.minutos_ocupado].map(Number), [1, 50])
+  const t = await fila(db, `SELECT resueltos, confiables, viaje_mediana, sitio_mediana, total_mediana FROM v_tiempo_por_tipo WHERE tipo_incidencia = 'lentitud' AND mes = '2026-03-01'`)
+  assert.deepEqual([t.resueltos, t.confiables, t.viaje_mediana, t.sitio_mediana, t.total_mediana].map(Number), [4, 2, 20, 35, 55])
+  assert.ok(await fila(db, `SELECT 1 AS x FROM v_tiempo_por_tipo WHERE tipo_incidencia = 'lentitud' AND mes IS NULL`))
+  await sesion(db, null)
+})

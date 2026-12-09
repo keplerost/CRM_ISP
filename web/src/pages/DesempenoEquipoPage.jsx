@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabaseClient'
 import { Card, ErrorBanner, Select, SkeletonTabla } from '../components/ui'
 import { PendientesConPlazo, PlazosPorTipo } from '../components/soporte/PlazosAtencion'
 import CalidadCierres from '../components/soporte/CalidadCierres'
+import { HorasTecnicos, TiempoPorTipo } from '../components/soporte/HorasTecnicos'
 import { duracion } from '../lib/alertas'
 import { desgloseFuera } from '../lib/plazos'
 
@@ -284,6 +285,8 @@ export default function DesempenoEquipoPage() {
         </div>
       </Card>
 
+      <HorasTecnicos mes={activo} />
+      <TiempoPorTipo mes={activo} />
       <CalidadCierres mes={activo} />
       <PendientesConPlazo />
       <PlazosPorTipo />
