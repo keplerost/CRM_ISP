@@ -4884,14 +4884,15 @@ test('la salida de emergencia es fuera de horario o con la jornada cerrada', asy
 
   // Todo el día es horario laboral: no se puede.
   await sesion(db, null)
-  await db.exec(`UPDATE config_tareas SET horario_desde = '00:00', horario_hasta = '23:59:59' WHERE id = 1`)
+  // Desde la 247 el horario es el de Soporte (config_soporte).
+  await db.exec(`UPDATE config_soporte SET jornada_inicio = '00:00', jornada_fin = '24:00' WHERE id = 1`)
   await sesion(db, dos)
   assert.match((await fila(db, 'SELECT motivo_sin_emergencia() AS m')).m, /horario laboral/)
   await assert.rejects(db.query(`SELECT abrir_emergencia('Torre caída')`), /horario laboral/)
 
   // Ningún minuto es horario laboral: se puede.
   await sesion(db, null)
-  await db.exec(`UPDATE config_tareas SET horario_desde = '23:59:59', horario_hasta = '23:59:59' WHERE id = 1`)
+  await db.exec(`UPDATE config_soporte SET jornada_inicio = '23:59:59', jornada_fin = '24:00' WHERE id = 1`)
   await sesion(db, dos)
   assert.equal((await fila(db, 'SELECT motivo_sin_emergencia() AS m')).m, null)
   const { id } = await fila(db, `SELECT abrir_emergencia('Torre caída') AS id`)
@@ -4899,7 +4900,7 @@ test('la salida de emergencia es fuera de horario o con la jornada cerrada', asy
   assert.ok(id)
 
   await sesion(db, null)
-  await db.exec(`UPDATE config_tareas SET horario_desde = '07:00', horario_hasta = '18:00' WHERE id = 1`)
+  await db.exec(`UPDATE config_soporte SET jornada_inicio = '08:00', jornada_fin = '17:00' WHERE id = 1`)
 })
 
 /**

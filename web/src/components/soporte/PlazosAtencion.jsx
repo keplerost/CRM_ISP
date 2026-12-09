@@ -283,6 +283,8 @@ export function PlazosPorTipo() {
           <span className="basis-full text-[11px] text-slate-500">
             Fuera de este horario el plazo se detiene: lo que entra después del cierre empieza a
             correr a la apertura del día siguiente, y lo que no se alcanza a atender sigue al otro día.
+            Es también el horario de la salida de emergencia: dentro de él, el técnico solo la abre
+            si ya cerró su jornada.
           </span>
         </div>
       )}

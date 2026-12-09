@@ -354,6 +354,13 @@ const MIGRACIONES = [
     partes: [['config_soporte', ['jornada_inicio', 'jornada_fin']]],
     funciones: ['vence_en_jornada'],
   },
+  {
+    numero: 247,
+    nombre: 'Un solo horario de trabajo',
+    // Solo cambia el cuerpo de motivo_sin_emergencia(): por HTTP se ve igual.
+    partes: [],
+    sinVerificar: 'cambia de dónde lee el horario motivo_sin_emergencia(); PostgREST no lo distingue.',
+  },
 ]
 
 console.log(`\nBase: ${url}\n`)
