@@ -83,7 +83,7 @@ function Dato({ etiqueta, valor, mono = false }) {
   )
 }
 
-export default function TicketFicha({ ticket, onCambio, onError }) {
+export default function TicketFicha({ ticket, onCambio, onError, onNoSePudoAbierto, onNoSePudo }) {
   const confirmar = useConfirmar()
   const { puede } = usePermisos()
   // Reabrir un resuelto es de la oficina (240): la base vuelve a controlarlo.
@@ -110,6 +110,16 @@ export default function TicketFicha({ ticket, onCambio, onError }) {
   // Lo raro del cierre (241): se calcula al apretar "Cerrar" y, si hay algo,
   // aparece el campo para justificarlo.
   const [alertasCierre, setAlertasCierre] = useState([])
+  // "No se pudo atender" abierto: el cierre se esconde para que quede un solo
+  // camino a la vista.
+  const [noSePudoAbierto, setNoSePudoAbierto] = useState(false)
+  const alAbrirNoSePudo = useCallback(
+    (v) => {
+      setNoSePudoAbierto(v)
+      onNoSePudoAbierto?.(v)
+    },
+    [onNoSePudoAbierto],
+  )
 
   const archivoRef = useRef(null)
   const [ubicando, setUbicando] = useState(false)
@@ -817,14 +827,18 @@ export default function TicketFicha({ ticket, onCambio, onError }) {
         <NoSePudoTicket
           t={t}
           onError={onError}
+          onAbierto={alAbrirNoSePudo}
           onHecho={async () => {
+            // Quien sabe a dónde volver (la app de campo, a la ruta) lo decide;
+            // si nadie lo pide, la ficha se queda y se actualiza.
+            if (onNoSePudo) return onNoSePudo()
             await recargar()
             await onCambio?.()
           }}
         />
       )}
 
-      {t.estado === 'en_proceso' && (
+      {t.estado === 'en_proceso' && !noSePudoAbierto && (
         <Card title="Cerrar el ticket" icon={Check}>
           <form onSubmit={cerrarTicket} className="space-y-4">
             <div className="space-y-2">

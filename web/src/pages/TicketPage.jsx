@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, useLocation, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, ExternalLink, Package, Pencil, Printer } from 'lucide-react'
 import { supabase } from '../lib/supabaseClient'
 import { api } from '../lib/apiNetwork'
@@ -42,6 +42,10 @@ export default function TicketPage() {
   const [cargando, setCargando] = useState(true)
   const [editando, setEditando] = useState(false)
   const [llamadas, setLlamadas] = useState(0)
+  // Con "No se pudo atender" abierto no se muestra nada que sea de cerrar el
+  // trabajo: ni el material ni el cambio de equipo.
+  const [noSePudo, setNoSePudo] = useState(false)
+  const navigate = useNavigate()
 
   const cargar = useCallback(async () => {
     /*
@@ -157,31 +161,44 @@ export default function TicketPage() {
 
           <LlamadasDelTicket ticketId={ticket.id} clave={llamadas} />
 
-          <TicketFicha ticket={ticket} onCambio={cargar} onError={setError} />
+          <TicketFicha
+            ticket={ticket}
+            onCambio={cargar}
+            onError={setError}
+            onNoSePudoAbierto={setNoSePudo}
+            /* En la calle, el ticket que no se pudo ya no es suyo: vuelve a la
+               ruta del día para ver qué le queda. En la oficina se queda en la
+               ficha, que se recarga. */
+            onNoSePudo={enCampo ? () => navigate('/campo', { replace: true }) : undefined}
+          />
 
           {/* Cambiar la ONT.
               Va acá arriba del material y no adentro de la ficha: es una acción
               sobre el equipo del abonado, no un cambio de estado del reclamo. El
               componente se dibuja solo para quien tiene almacén propio —quien
               tiene la ONT en la mano—; para el resto no aparece nada. */}
-          <ConPermiso permiso="inventario.almacen_propio" envezDe={null}>
-            <CambioDeEquipo ticket={ticket} onCambio={cargar} onError={setError} />
-          </ConPermiso>
+          {!noSePudo && (
+            <ConPermiso permiso="inventario.almacen_propio" envezDe={null}>
+              <CambioDeEquipo ticket={ticket} onCambio={cargar} onError={setError} />
+            </ConPermiso>
+          )}
 
           {/* El material que se gastó reparando.
               Va debajo de la ficha y no dentro: la ficha es del reclamo, esto es
               del inventario. Y en `compacto` no dibuja nada para quien no tiene
               almacén — la mayoría de quienes abren un ticket no son técnicos y
               no necesitan que se les explique cómo vincularse a uno. */}
-          <ConPermiso permiso="inventario.almacen_propio" envezDe={null}>
-            <Card
-              title="Material usado en esta reparación"
-              icon={Package}
-              subtitle="Sale de tu almacén. Descontarlo acá es lo que evita que a fin de mes el stock no cuadre."
-            >
-              <MaterialUsado ticketId={ticket.id} onError={setError} compacto />
-            </Card>
-          </ConPermiso>
+          {!noSePudo && (
+            <ConPermiso permiso="inventario.almacen_propio" envezDe={null}>
+              <Card
+                title="Material usado en esta reparación"
+                icon={Package}
+                subtitle="Sale de tu almacén. Descontarlo acá es lo que evita que a fin de mes el stock no cuadre."
+              >
+                <MaterialUsado ticketId={ticket.id} onError={setError} compacto />
+              </Card>
+            </ConPermiso>
+          )}
         </>
       )}
 

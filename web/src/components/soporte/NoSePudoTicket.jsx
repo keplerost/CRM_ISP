@@ -35,8 +35,16 @@ const MOTIVOS = [
 
 const ESPERA_MIN = 10
 
-export default function NoSePudoTicket({ t, onHecho, onError }) {
+export default function NoSePudoTicket({ t, onHecho, onError, onAbierto }) {
   const [abierto, setAbierto] = useState(false)
+
+  // Quien lo contiene esconde el cierre mientras esto está abierto: con los dos
+  // a la vista el técnico no sabía cuál de los dos terminaba la visita.
+  useEffect(() => {
+    onAbierto?.(abierto)
+  }, [abierto, onAbierto])
+  // Si desaparece abierto (el ticket cambió de estado), que no quede escondido.
+  useEffect(() => () => onAbierto?.(false), [onAbierto])
   const [motivo, setMotivo] = useState(null)
   const [detalle, setDetalle] = useState('')
   const [foto, setFoto] = useState(null)
@@ -138,8 +146,10 @@ export default function NoSePudoTicket({ t, onHecho, onError }) {
         p_lng: pos?.lng ?? null,
       })
       if (error) throw error
-      setAbierto(false)
+      // Primero lo que sigue (volver a la ruta) y recién después se cierra: al
+      // revés, el cierre del ticket asomaba un instante antes de salir.
       await onHecho?.()
+      setAbierto(false)
     } catch (err) {
       onError?.(err)
     } finally {
