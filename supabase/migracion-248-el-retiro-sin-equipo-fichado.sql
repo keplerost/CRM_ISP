@@ -17,6 +17,8 @@
 -- router, sin ONU) y los migrados sin inventario quedaban siempre afuera.
 --
 -- Ahora la orden se abre igual; el técnico anota la serie cuando lo retira.
+-- Sin equipo fichado el valor queda en 0: no hay costo que congelar, y la
+-- columna no acepta vacío.
 -- Todo lo demás del generador queda como en la 101.
 -- =============================================================================
 
@@ -139,7 +141,9 @@ BEGIN
         ) VALUES (
             r.cliente_id, r.vendedor_id, r.equipo_id, r.onu_id,
             COALESCE(r.serie, (SELECT o.sn FROM onus o WHERE o.id = r.onu_id)),
-            r.modelo, r.valor,
+            -- Sin equipo fichado no hay costo que congelar: 0, que la columna
+            -- no acepta vacío (248).
+            r.modelo, COALESCE(r.valor, 0),
             r.fecha_instalacion, r.ultimo_pago,
             -- Cuándo quedó suspendido: el último pago más los meses que aguanta
             -- la configuración antes de considerarlo caído.
