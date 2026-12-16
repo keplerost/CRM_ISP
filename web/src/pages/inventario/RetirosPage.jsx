@@ -83,6 +83,7 @@ export default function RetirosPage() {
   const [cargando, setCargando] = useState(true)
   const [error, setError] = useState(null)
   const [generando, setGenerando] = useState(false)
+  const [resultado, setResultado] = useState(null)
 
   // Los tres diálogos. Cada uno guarda la orden sobre la que trabaja.
   const [asignar, setAsignar] = useState(null)
@@ -214,8 +215,23 @@ export default function RetirosPage() {
     setGenerando(true)
     setError(null)
     try {
-      const { error: e } = await supabase.rpc('generar_retiros_equipo')
+      const { data, error: e } = await supabase.rpc('generar_retiros_equipo')
       if (e) throw e
+      // Que diga qué hizo: antes, sin órdenes nuevas, el botón no mostraba nada
+      // y parecía que no funcionaba.
+      const r = Array.isArray(data) ? data[0] : data
+      const creadas = r?.creadas ?? 0
+      const canceladas = r?.canceladas ?? 0
+      setResultado(
+        creadas || canceladas
+          ? [
+              creadas && `${creadas} ${creadas === 1 ? 'orden nueva' : 'órdenes nuevas'}`,
+              canceladas && `${canceladas} ${canceladas === 1 ? 'cancelada' : 'canceladas'} porque volvieron a pagar`,
+            ]
+              .filter(Boolean)
+              .join(' · ')
+          : 'No hay abonados nuevos en la condición de retiro.',
+      )
       await recargar()
     } catch (err) {
       setError(err)
@@ -313,6 +329,8 @@ export default function RetirosPage() {
       </div>
 
       <ErrorBanner error={error} onCerrar={() => setError(null)} />
+
+      {resultado && <Aviso tipo="info">{resultado}</Aviso>}
 
       {resumen && (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
